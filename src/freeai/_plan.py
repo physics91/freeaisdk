@@ -146,15 +146,24 @@ class Plan:
         if model is None:
             return
         reservation, self._reservation = self._reservation, _NO_RESERVATION
-        snapshots = list(snapshots)
-        self._admitted.extend(snapshots)
         self._accepted = True
         router = self.router
-        with router._lock, router.store.transaction() as tx:
-            # Drop pending before observe so header readings are not double-counted with the reserve.
+        try:
+            snapshots = list(snapshots)
+            with router._lock, router.store.transaction() as tx:
+                # Drop pending before observe so header readings are not double-counted with the reserve.
+                if reservation.keys:
+                    pending_drop(tx, reservation.id, reservation.keys)
+                router._observe_tx(tx, model.provider, model.id, snapshots, self._sent_at)
+        except BaseException:
+            # The platform accepted the request. Clear the pending marker without refunding the charge.
             if reservation.keys:
-                pending_drop(tx, reservation.id, reservation.keys)
-            router._observe_tx(tx, model.provider, model.id, snapshots, self._sent_at)
+                try:
+                    router._drop_pending(reservation)
+                except Exception:
+                    logger.warning("Could not clear an accepted stream reservation", exc_info=True)
+            raise
+        self._admitted.extend(snapshots)
         router.changed()
 
     def release(self, model: ModelInfo) -> None:

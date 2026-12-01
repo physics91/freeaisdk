@@ -4,6 +4,7 @@ import asyncio
 import fnmatch
 import json
 import math
+import sqlite3
 
 import httpx
 import pytest
@@ -538,6 +539,30 @@ def test_sqlite_store_shares_cooldowns_between_clients(tmp_path, clock):
     assert second.status()["models"] == {"p:m1": 40}
     assert second.chat("hi").requested_model == "m2"
     assert other.models_called == ["m2"]
+
+
+def test_stream_header_write_rollback_clears_pending_but_keeps_charge(tmp_path, clock):
+    server = FakeServer().on(
+        "m1", ok(headers={"x-ratelimit-limit-requests-day": "50", "x-ratelimit-remaining-requests-day": "49"})
+    )
+    store = SQLiteStore(tmp_path / "state.db")
+    provider = make_provider(server, models=["m1"], limits=[rpm(1)])
+    store._conn().execute(
+        "CREATE TRIGGER fail_registry BEFORE INSERT ON freeai_state WHEN NEW.key LIKE 'ql:%' "
+        "BEGIN SELECT RAISE(ABORT, 'registry unavailable'); END"
+    )
+    try:
+        with make(server, clock, provider, store=store) as ai:
+            with pytest.raises(sqlite3.IntegrityError, match="registry unavailable"):
+                list(ai.stream("hi"))
+            with store.transaction() as tx:
+                assert not any(key.startswith("p:") for key in tx)
+            with pytest.raises(ExhaustedError) as info:
+                ai.chat("next", max_wait=0)
+            assert info.value.next_available_in == pytest.approx(61)
+        assert server.models_called == ["m1"]
+    finally:
+        store.close()
 
 
 def test_sqlite_store_keeps_infinite_auth_cooldown_and_isolates_keys(tmp_path, clock):
