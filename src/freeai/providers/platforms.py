@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import os
 import re
 import time
@@ -184,8 +183,10 @@ class Kilo(Provider):
             if is_router and not self.include_routers:
                 continue
             trains = item.get("mayTrainOnYourPrompts")
-            model = _catalog_model(self.name, item, is_router=is_router)
-            models.append(dataclasses.replace(model, trains_on_prompts=trains if isinstance(trains, bool) else None))
+            model = _catalog_model(
+                self.name, item, is_router=is_router, trains_on_prompts=trains if isinstance(trains, bool) else None
+            )
+            models.append(model)
         return sorted(models, key=lambda m: m.is_router)
 
 

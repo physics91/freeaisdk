@@ -44,7 +44,9 @@ def _as_int(value: Any) -> int | None:
     return int(number)
 
 
-def _catalog_model(provider: str, item: dict[str, Any], *, is_router: bool = False) -> ModelInfo:
+def _catalog_model(
+    provider: str, item: dict[str, Any], *, is_router: bool = False, trains_on_prompts: bool | None = None
+) -> ModelInfo:
     """A ``ModelInfo`` from an OpenRouter-style catalog entry (shared by OpenRouter-like gateways)."""
     raw = item.get("architecture")
     architecture: dict[str, Any] = raw if isinstance(raw, dict) else {}
@@ -60,6 +62,7 @@ def _catalog_model(provider: str, item: dict[str, Any], *, is_router: bool = Fal
         # Empty list means "not reported" (same as missing), not "supports nothing".
         supported_parameters=frozenset(parameters) if isinstance(parameters, list) and parameters else None,
         is_router=is_router,
+        trains_on_prompts=trains_on_prompts,
     )
 
 
