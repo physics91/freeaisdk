@@ -23,7 +23,7 @@ from ._routing_types import (
     _provider_key,
     _usage_number,
 )
-from .cooldown import _cooldown_failure_count, _cooldown_until, cooldown_failures, cooldown_ready_at
+from .cooldown import _cooldown_entry, _cooldown_failure_count, _cooldown_until
 from .limits import (
     Cost,
     Limit,
@@ -142,15 +142,11 @@ class Admission:
             sid = provider.state_id
             model_key, provider_key = _model_key(sid, model.id), _provider_key(sid)
             if sid not in cooldown_by_sid:
-                cooldown_by_sid[sid] = _cooldown_bundle(tx, sid)
+                cooldown_by_sid[sid] = _cooldown_bundle(tx, sid, scan_models=len(candidates) > 1)
             provider_entry, model_entries, authoritative = cooldown_by_sid[sid]
-            if authoritative:
-                model_entry = model_entries.get(model.id)
-                model_ready = _cooldown_until(model_entry)
-                model_failures = _cooldown_failure_count(model_entry)
-            else:
-                model_ready = cooldown_ready_at(tx, model_key)
-                model_failures = cooldown_failures(tx, model_key)
+            model_entry = model_entries.get(model.id) if authoritative else _cooldown_entry(tx, model_key)
+            model_ready = _cooldown_until(model_entry)
+            model_failures = _cooldown_failure_count(model_entry)
             provider_ready = _cooldown_until(provider_entry)
             provider_failures = _cooldown_failure_count(provider_entry)
             ready = max(model_ready, provider_ready)

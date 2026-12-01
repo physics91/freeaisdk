@@ -47,17 +47,17 @@ class Wait:
     group: frozenset[str] = field(default=frozenset(), compare=False)
 
 
-def _cooldown_bundle(tx: State, sid: str) -> tuple[Any, dict[str, Any], bool]:
+def _cooldown_bundle(tx: State, sid: str, *, scan_models: bool) -> tuple[Any, dict[str, Any], bool]:
     """Provider cooldown entry plus optional authoritative model-id map for one ``state_id``.
 
-    When ``tx`` supports ``items_with_prefix``, the model map is complete for this transaction
-    (missing id means ready). Otherwise the map is empty and callers must use point lookups.
+    When scanning multiple candidates with ``items_with_prefix``, the model map is complete for
+    this transaction (missing id means ready). Otherwise callers use point lookups.
     """
     provider_entry = tx.get(_provider_key(sid))
     if not isinstance(provider_entry, dict):
         provider_entry = None
     items_with_prefix = getattr(tx, "items_with_prefix", None)
-    if not callable(items_with_prefix):
+    if not scan_models or not callable(items_with_prefix):
         return provider_entry, {}, False
     prefix = f"cd:m:{sid}|"
     models = {key.removeprefix(prefix): entry for key, entry in items_with_prefix(prefix) if isinstance(entry, dict)}
