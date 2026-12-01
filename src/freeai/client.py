@@ -30,7 +30,7 @@ from ._core import (
 from ._http import logger
 from .errors import ExhaustedError, FailureKind, FreeAIError, OutputLimitError, ProviderFailure, StreamInterrupted
 from .limits import Cost
-from .providers import OpenRouter, Provider, Tier, build_from_env
+from .providers import Completion, OpenRouter, Provider, Tier, build_from_env
 from .types import CatalogDrift, ChatResponse, ModelInfo, Requirements, StreamChunk
 
 __all__ = ["DEFAULT_EXCLUDE", "FreeAI", "chat", "stream"]
@@ -213,6 +213,20 @@ class _ClientBase:
         params: dict[str, Any],
     ) -> Request:
         return self._router.prepare(messages, system, model, require, min_context, params)
+
+    @staticmethod
+    def _abort_chat_attempt(plan: Plan, target: ModelInfo, started: float, completion: Completion | None) -> None:
+        if completion is None:
+            plan.release(target)
+            return
+        # The platform already answered: keep the request charge and settle any reported usage.
+        plan.failed(
+            target,
+            ProviderFailure(FailureKind.REJECTED, f"{target.provider}: {target.id}: aborted after response"),
+            started,
+            completion.snapshots,
+            usage=completion.body.get("usage") if isinstance(completion.body, dict) else None,
+        )
 
     @staticmethod
     def _pools_from(
@@ -433,20 +447,7 @@ class FreeAI(_ClientBase):
                     raise OutputLimitError(failure.message, plan.attempts, raw) from failure
                 continue
             except BaseException:
-                if completion is not None:
-                    # Platform already answered; keep request quota (do not plan.release-refund).
-                    plan.failed(
-                        target,
-                        ProviderFailure(
-                            FailureKind.REJECTED,
-                            f"{target.provider}: {target.id}: aborted after response",
-                        ),
-                        started,
-                        completion.snapshots,
-                        usage=completion.body.get("usage") if isinstance(completion.body, dict) else None,
-                    )
-                else:
-                    plan.release(target)
+                self._abort_chat_attempt(plan, target, started, completion)
                 raise
             plan.succeeded(
                 target, started, snapshots=completion.snapshots, usage=response.usage, served_model=response.model
