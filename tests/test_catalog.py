@@ -32,6 +32,22 @@ def test_zero_priced_non_free_ids_are_opt_in(make_ai):
     assert "openrouter:paid/model" not in keys(ai.models())
 
 
+def test_discovery_requires_both_prices_to_be_confirmed_zero():
+    prices = [
+        ("unknown-input", None, "0"),
+        ("unknown-output", 0, {}),
+        ("tiny-price", "1e-400", "0"),
+        ("invalid-price", "0__0", "0"),
+        ("large-price", 10**500, 0),
+        ("free", "-0.0e-40", 0),
+    ]
+    server = FakeServer(
+        {"data": [{"id": name + ":free", "pricing": {"prompt": a, "completion": b}} for name, a, b in prices]}
+    )
+    with FreeAI(OpenRouter(api_key="k", http_client=server.client())) as ai:
+        assert keys(ai.models()) == ["openrouter:free:free"]
+
+
 def test_capability_filters(make_ai):
     ai = make_ai()
     assert keys(ai.models(require=["tools"])) == ["openrouter:alpha/one:free", "openrouter:openrouter/free"]

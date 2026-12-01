@@ -64,17 +64,27 @@ def _catalog_model(provider: str, item: dict[str, Any], *, is_router: bool = Fal
 
 
 def _is_zero(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+    if isinstance(value, (int, float)):
+        return not isinstance(value, bool) and value == 0
+    if not isinstance(value, str):
         return False
+    if value == "0":
+        return True
     try:
-        return float(value) == 0
+        if float(value) != 0:
+            return False
     except ValueError:
         return False
+    # float() checks the syntax but can round a nonzero price to zero.
+    mantissa = value.lower().partition("e")[0]
+    return all(int(digit) == 0 for digit in mantissa if digit.isdecimal())
 
 
 def _is_zero_priced(pricing: Any) -> bool:
-    if not isinstance(pricing, dict) or "prompt" not in pricing or "completion" not in pricing:
+    if not isinstance(pricing, dict) or not _is_zero(pricing.get("prompt")) or not _is_zero(pricing.get("completion")):
         return False
     return all(
-        _is_zero(value) for key, value in pricing.items() if key != "discount" and isinstance(value, (str, int, float))
+        _is_zero(value)
+        for key, value in pricing.items()
+        if key not in ("prompt", "completion", "discount") and isinstance(value, (str, int, float))
     )

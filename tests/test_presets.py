@@ -94,6 +94,8 @@ def test_requesty_filters_zero_priced_models():
             {"id": "free/one", "input_price": 0, "output_price": 0, "context_window": 32000},
             {"id": "paid/two", "input_price": 0.000001, "output_price": 0.000002},
             {"id": "half/three", "input_price": "0", "output_price": "0.1"},
+            {"id": "tiny/four", "input_price": "1e-400", "output_price": 0},
+            {"id": "invalid/five", "input_price": "0__0", "output_price": 0},
         ]
     }
     models = Requesty(api_key="k", http_client=FakeServer(catalog).client()).list_models()
