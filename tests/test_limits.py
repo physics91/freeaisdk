@@ -527,6 +527,24 @@ def test_status_single_pass_reads_models_for_all_providers(clock):
     assert combined.status() == {"models": {"a:m1": 10.0, "b:m2": 20.0}, "providers": {"a": 5.0}}
 
 
+def test_clients_share_quota_when_the_supplied_store_starts_empty(clock, server):
+    class SizedStore(MemoryStore):
+        def __len__(self):
+            with self.transaction() as tx:
+                return len(tx)
+
+    store = SizedStore()
+
+    def client():
+        return make(server, clock, make_provider(server, models=["m1"], limits=[rpm(1)]), store=store)
+
+    with client() as first, client() as second:
+        first.chat("one")
+        with pytest.raises(ExhaustedError):
+            second.chat("two")
+    assert server.models_called == ["m1"]
+
+
 def test_sqlite_store_shares_cooldowns_between_clients(tmp_path, clock):
     path = tmp_path / "state.db"
     server = FakeServer()

@@ -158,7 +158,7 @@ class Router:
             self.retry_budget: RetryBudget | None = retry_budget
         else:
             self.retry_budget = RetryBudget() if retry_budget else None
-        self.store: StateStore = store or MemoryStore()
+        self.store: StateStore = store if store is not None else MemoryStore()
         self.on_attempt = on_attempt
         self.clock = clock
         self.health = HealthStats()
