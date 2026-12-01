@@ -124,7 +124,7 @@ class _Wakeups:
                 claimed = not waiter.alive
                 waiter.alive = False
                 queue = self._waiting.get(group)
-                if queue is not None and waiter in queue:
+                if not claimed and queue is not None and waiter in queue:
                     queue.remove(waiter)
                     if not queue:
                         del self._waiting[group]
