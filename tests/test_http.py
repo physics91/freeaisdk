@@ -1,3 +1,6 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import httpx
 import pytest
 
@@ -232,6 +235,22 @@ def test_gemini_quota_details_and_project_errors():
     assert (failure.kind, failure.retry_after) == (FailureKind.RATE_LIMIT, 12)
     verify = {"error": {"code": 403, "status": "PERMISSION_DENIED", "message": "FREE_TIER_VERIFICATION_REQUIRED"}}
     assert kind_scope(gemini, 403, verify) == (FailureKind.AUTH, Scope.PROVIDER)
+
+
+@pytest.mark.parametrize(
+    ("now", "hours"),
+    [
+        ("2024-03-10T08:00:00+00:00", 23),  # midnight PST, next midnight PDT
+        ("2024-11-03T07:00:00+00:00", 25),  # midnight PDT, next midnight PST
+        ("2024-11-03T08:30:00+00:00", 23.5),  # first local 01:30
+        ("2024-11-03T09:30:00+00:00", 22.5),  # second local 01:30
+    ],
+)
+def test_daily_retry_delay_measures_elapsed_time(now, hours):
+    zone = "America/Los_Angeles"
+    if not isinstance(_zone(zone), ZoneInfo):
+        pytest.skip("Pacific time zone data is unavailable")
+    assert seconds_until_midnight(zone, now=datetime.fromisoformat(now)) == hours * 3600
 
 
 def test_cooldown_policy():

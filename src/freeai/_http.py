@@ -223,6 +223,9 @@ def seconds_until_midnight(zone: str, *, now: datetime | None = None) -> float:
     tz = _zone(zone)
     current = (now or datetime.now(tz)).astimezone(tz)
     midnight = datetime.combine(current.date() + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+    if current.utcoffset() != midnight.utcoffset():
+        # Subtraction in the same zone would count wall-clock hours across the transition.
+        current, midnight = current.astimezone(UTC), midnight.astimezone(UTC)
     return (midnight - current).total_seconds()
 
 
