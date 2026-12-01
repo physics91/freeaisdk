@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ._routing_types import _usage_number
@@ -129,6 +130,41 @@ def output_limit_failure(model: ModelInfo) -> ProviderFailure:
 def stream_chunk_answered(chunk: StreamChunk) -> bool:
     """True when the chunk carries a user-visible answer (text or tool calls), not reasoning alone."""
     return bool(chunk.text.strip() or chunk.tool_calls)
+
+
+@dataclass(slots=True)
+class _StreamOutput:
+    """Output and accounting metadata received during one streaming attempt."""
+
+    target: ModelInfo
+    emitted: list[str] = field(default_factory=list)
+    usage: dict[str, Any] | None = None
+    served: str | None = None
+    delivered: bool = False
+    answered: bool = False
+    finish_reason: str | None = None
+
+    def feed(self, event: dict[str, Any]) -> StreamChunk | None:
+        chunk = to_chunk(self.target, event)
+        if chunk.usage is not None:
+            self.usage = chunk.usage
+        if chunk.finish_reason is not None:
+            self.finish_reason = chunk.finish_reason
+        if not self.answered and stream_chunk_answered(chunk):
+            self.answered = True
+        if not self.delivered and not chunk.has_output:
+            return None  # role-only preambles do not commit the stream to a model
+        self.delivered = True
+        wire_model = event.get("model")
+        if isinstance(wire_model, str) and wire_model:
+            self.served = wire_model
+        elif self.served is None:
+            self.served = chunk.model
+        elif chunk.model != self.served:
+            chunk = replace(chunk, model=self.served)
+        if chunk.text:
+            self.emitted.append(chunk.text)
+        return chunk
 
 
 def _normalize_messages(messages: Messages, system: str | None) -> list[Message]:

@@ -24,10 +24,9 @@ from ._core import (
     _rank,
     empty_stream,
     output_limit_failure,
-    stream_chunk_answered,
-    to_chunk,
 )
 from ._http import logger
+from ._messages import _StreamOutput
 from .errors import ExhaustedError, FailureKind, FreeAIError, OutputLimitError, ProviderFailure, StreamInterrupted
 from .limits import Cost
 from .providers import Completion, OpenRouter, Provider, Tier, build_from_env
@@ -601,12 +600,7 @@ class FreeAI(_ClientBase):
             target = step
             provider = router.provider(target)
             started = router.clock()
-            emitted: list[str] = []
-            usage: dict[str, Any] | None = None
-            served: str | None = None
-            delivered = False
-            answered = False
-            finish_reason: str | None = None
+            output = _StreamOutput(target)
             try:
                 events = provider.stream(
                     target.id,
@@ -617,46 +611,26 @@ class FreeAI(_ClientBase):
                 )
                 with closing(events):
                     for event in events:
-                        chunk = to_chunk(target, event)
-                        raw_model = event.get("model")
-                        wire_model = raw_model if isinstance(raw_model, str) and raw_model else None
-                        if chunk.usage is not None:
-                            usage = chunk.usage
-                        if chunk.finish_reason is not None:
-                            finish_reason = chunk.finish_reason
-                        if stream_chunk_answered(chunk):
-                            answered = True
-                        if not delivered and not chunk.has_output:
-                            continue  # role-only preambles: nothing committed to this model yet
-                        delivered = True
-                        # Sticky wire model: later model-less events must not fall back to the request id.
-                        if wire_model is not None:
-                            served = wire_model
-                        elif served is None:
-                            served = chunk.model
-                        elif chunk.model != served:
-                            chunk = replace(chunk, model=served)
-                        if chunk.text:
-                            emitted.append(chunk.text)
-                        yield chunk
+                        if (chunk := output.feed(event)) is not None:
+                            yield chunk
             except ProviderFailure as failure:
-                if plan.failed(target, failure, started, usage=usage):
+                if plan.failed(target, failure, started, usage=output.usage):
                     router.observe(provider.name, "*", provider.refresh_quota())
-                if delivered:
-                    raise StreamInterrupted(failure, "".join(emitted), plan.attempts) from failure
+                if output.delivered:
+                    raise StreamInterrupted(failure, "".join(output.emitted), plan.attempts) from failure
                 continue
             except BaseException:
                 plan.release(target)  # includes GeneratorExit when the caller stops iterating
                 raise
-            if not answered and finish_reason == "length":
+            if not output.answered and output.finish_reason == "length":
                 limit_failure = output_limit_failure(target)
-                plan.failed(target, limit_failure, started, usage=usage)
+                plan.failed(target, limit_failure, started, usage=output.usage)
                 raise OutputLimitError(limit_failure.message, plan.attempts) from None
             # Match chat EMPTY: reasoning-only (or other non-answer) streams fail over too.
-            if not answered and router.retry_on_empty:
-                plan.failed(target, empty_stream(target), started, usage=usage)
+            if not output.answered and router.retry_on_empty:
+                plan.failed(target, empty_stream(target), started, usage=output.usage)
                 continue
-            plan.succeeded(target, started, usage=usage, served_model=served)
+            plan.succeeded(target, started, usage=output.usage, served_model=output.served)
             return
 
 
