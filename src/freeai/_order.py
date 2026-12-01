@@ -130,14 +130,15 @@ class OrderPolicy:
     def _power_of_two(self, group: list[ModelInfo]) -> list[ModelInfo]:
         """Order by repeated power-of-two-choices on the health score (load spreads, bad models sink)."""
         with self._lock:
-            scores = {m.key: self.health.score(m.key) for m in group}
-        remaining = group[:]
+            remaining = [(m, self.health.score(m.key)) for m in group]
         ordered: list[ModelInfo] = []
         while len(remaining) > 1:
             a, b = self._rng.sample(range(len(remaining)), 2)
-            pick = a if scores[remaining[a].key] >= scores[remaining[b].key] else b
-            ordered.append(remaining.pop(pick))
-        return ordered + remaining
+            pick = a if remaining[a][1] >= remaining[b][1] else b
+            ordered.append(remaining.pop(pick)[0])
+        if remaining:
+            ordered.append(remaining[0][0])
+        return ordered
 
 
 def _rank(model: ModelInfo, patterns: Sequence[str]) -> int:
