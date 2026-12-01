@@ -62,15 +62,24 @@ class OrderPolicy:
 
     def order(self, request: _OrderRequest, pools: Mapping[str, Sequence[ModelInfo]], *, turn: int) -> list[ModelInfo]:
         """Candidates for ``request`` in the order they will be tried (ignoring cooldowns)."""
-        pool = [m for provider in self.providers for m in pools.get(provider.name, ())]
         ranks: dict[str, int] | None = None
         if request.models:  # explicit choice overrides the default exclusions
             # Same patterns drive filter and prefer-order; compute rank once per model.
-            ranked = [(m, _rank(m, request.models)) for m in pool]
-            pool = [m for m, rank in ranked if rank < len(request.models)]
-            ranks = {m.key: rank for m, rank in ranked if rank < len(request.models)}
+            pool = []
+            ranks = {}
+            for provider in self.providers:
+                for m in pools.get(provider.name, ()):
+                    rank = _rank(m, request.models)
+                    if rank < len(request.models):
+                        pool.append(m)
+                        ranks[m.key] = rank
         else:
-            pool = [m for m in pool if _rank(m, self.exclude) == len(self.exclude)]
+            pool = [
+                m
+                for provider in self.providers
+                for m in pools.get(provider.name, ())
+                if _rank(m, self.exclude) == len(self.exclude)
+            ]
         pool = [m for m in pool if m.satisfies(request.requirements) and self._privacy_ok(m)]
 
         patterns = request.models or request.prefer or self.prefer
