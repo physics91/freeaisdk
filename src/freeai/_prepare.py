@@ -32,39 +32,28 @@ ALIASES: dict[str, tuple[str, ...]] = {
 # Request parameters that only some models support; their presence narrows the candidates.
 _CAPABILITY_PARAMS = ("tools", "tool_choice", "response_format", "reasoning")
 _RESERVED_PARAMS = {"messages", "stream", "models"}
-# Only choices[0] is read, so extra choices would just burn quota (and Groq/Cerebras reject n != 1).
-_STRIPPED_PARAMS = {"n"}
-_FLOAT_PARAMS = ("temperature", "top_p", "frequency_penalty", "presence_penalty")
-_INT_PARAMS = ("max_tokens", "max_completion_tokens", "top_k", "seed")
+_NUMERIC_PARAMS = {
+    "temperature": float,
+    "top_p": float,
+    "frequency_penalty": float,
+    "presence_penalty": float,
+    "max_tokens": int,
+    "max_completion_tokens": int,
+    "top_k": int,
+    "seed": int,
+}
 
 
-def _coerce_numeric_params(params: dict[str, Any]) -> dict[str, Any]:
-    """Turn numeric-string sampling/limit fields into numbers for upstream JSON."""
-    changed = False
-    out = params
-
-    def take(name: str, value: int | float) -> None:
-        nonlocal changed, out
-        if out[name] == value:
-            return
-        if not changed:
-            out = dict(params)
-            changed = True
-        out[name] = value
-
-    for name in _FLOAT_PARAMS:
-        if name not in out:
+def _coerce_numeric_params(payload: dict[str, Any]) -> None:
+    """Normalize numeric fields in the outgoing payload, preserving already equivalent values."""
+    for name, convert in _NUMERIC_PARAMS.items():
+        if name not in payload:
             continue
-        number = _usage_number(out[name])
+        number = _usage_number(payload[name])
         if number is not None:
-            take(name, number)
-    for name in _INT_PARAMS:
-        if name not in out:
-            continue
-        number = _usage_number(out[name])
-        if number is not None:
-            take(name, int(number))
-    return out
+            value = convert(number)
+            if payload[name] != value:
+                payload[name] = value
 
 
 class PreparePolicy:
@@ -96,10 +85,11 @@ class PreparePolicy:
         if reserved:
             raise TypeError(f"unsupported keyword(s) {sorted(reserved)}: use model=[...] or stream()")
         chat_messages = _normalize_messages(messages, system)
-        params = _coerce_numeric_params(params)
-        if _STRIPPED_PARAMS.intersection(params):
-            params = {k: v for k, v in params.items() if k not in _STRIPPED_PARAMS}
-        parameters = set(require) | {name for name in _CAPABILITY_PARAMS if _param_active(params.get(name))}
+        payload = {**params, "messages": chat_messages}
+        _coerce_numeric_params(payload)
+        # Only choices[0] is read; extra choices burn quota and some providers reject n != 1.
+        payload.pop("n", None)
+        parameters = set(require) | {name for name in _CAPABILITY_PARAMS if _param_active(payload.get(name))}
         requirements = Requirements(frozenset(parameters), _input_modalities(chat_messages), min_context)
         models: tuple[str, ...] = (model,) if isinstance(model, str) else tuple(model or ())
         prefer: tuple[str, ...] = ()
@@ -108,7 +98,6 @@ class PreparePolicy:
             models = ()
         elif len(models) == 1 and models[0] in ("auto", "freeai", "freeai/auto"):
             models = ()
-        payload = {**params, "messages": chat_messages}
         return Request(payload, requirements, models, Cost(1.0, _estimate_tokens(payload)), prefer)
 
     def payload_for(self, model: ModelInfo, request: Request) -> dict[str, Any]:
