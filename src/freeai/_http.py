@@ -186,9 +186,10 @@ def error_object(body: Any) -> dict[str, Any]:
         return error
     if isinstance(error, str):
         return {"message": error, **({"code": body["code"]} if "code" in body else {})}
-    errors = body.get("errors")
-    if body.get("success") is False and isinstance(errors, list) and errors and isinstance(errors[0], dict):
-        return errors[0]
+    if body.get("success") is False:
+        errors = body.get("errors")
+        if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+            return errors[0]
     detail = body.get("detail")
     if isinstance(detail, dict):
         nested = detail.get("error")
@@ -196,8 +197,9 @@ def error_object(body: Any) -> dict[str, Any]:
     if detail is not None:
         return {"message": detail if isinstance(detail, str) else json.dumps(detail)[:500]}
     # Flat bodies: Cerebras ({"message", "type", "code"}), Cohere ({"message"} only).
-    flat = body.get("object") == "error" or "type" in body or "code" in body or isinstance(body.get("message"), str)
-    if "choices" not in body and "message" in body and flat:
+    if "choices" in body or "message" not in body:
+        return {}
+    if body.get("object") == "error" or "type" in body or "code" in body or isinstance(body["message"], str):
         return body
     return {}
 
