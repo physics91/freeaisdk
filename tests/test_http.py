@@ -13,6 +13,7 @@ NOW = 1_700_000_000.0
     ("headers", "error", "expected"),
     [
         ({"retry-after": "12"}, {}, 12.0),
+        ({"retry-after": "0"}, {"metadata": {"headers": {"Retry-After": "9"}}}, 0.0),
         ({"retry-after-ms": "1500"}, {}, 1.5),
         ({"retry-after": "Tue, 14 Nov 2023 22:13:50 GMT"}, {}, 30.0),
         ({"x-ratelimit-reset": str(int((NOW + 45) * 1000))}, {}, 45.0),  # epoch ms

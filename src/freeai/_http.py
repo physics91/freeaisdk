@@ -58,10 +58,12 @@ def retry_hint(
     wall = time.time() if now is None else now
     reset_headers = tuple(reset_headers)
     normalized = headers if isinstance(headers, Headers) else Headers(headers)
-    for source in (normalized, _embedded_headers(error)):
-        delay = _header_delay(source, reset_headers, wall)
-        if delay is not None:
-            return delay
+    delay = _header_delay(normalized, reset_headers, wall)
+    if delay is not None:
+        return delay
+    embedded = _embedded_headers(error)
+    if embedded is not None and (delay := _header_delay(embedded, reset_headers, wall)) is not None:
+        return delay
     return _body_delay(error)
 
 
@@ -85,17 +87,17 @@ def _header_delay(headers: Headers, reset_headers: tuple[str, ...], wall: float)
     return None
 
 
-def _embedded_headers(error: Mapping[str, Any]) -> Headers:
+def _embedded_headers(error: Mapping[str, Any]) -> Headers | None:
     """OpenRouter copies the limit headers into ``error.metadata.headers`` of the JSON body."""
     metadata = error.get("metadata")
     embedded = metadata.get("headers") if isinstance(metadata, dict) else None
-    if not isinstance(embedded, dict):
-        return Headers()
+    if not isinstance(embedded, dict) or not embedded:
+        return None
     return Headers({str(k): str(v) for k, v in embedded.items() if v is not None})
 
 
 def embedded_header_names(error: Mapping[str, Any]) -> set[str]:
-    return {name.lower() for name in _embedded_headers(error)}
+    return {name.lower() for name in (_embedded_headers(error) or ())}
 
 
 def _body_delay(error: Mapping[str, Any]) -> float | None:
