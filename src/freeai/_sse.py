@@ -149,7 +149,7 @@ class EventReader:
             if error_object(item):
                 raise self._classify(200, self._headers, item)
             # Role-only / empty preambles are not first tokens: match stream has_output.
-            if _event_has_output(item):
+            if not self._seen and _event_has_output(item):
                 self._seen = True
             events.append(item)
         return events
