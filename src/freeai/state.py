@@ -188,17 +188,22 @@ class _SQLiteView(MutableMapping[str, Any]):
         self._deleted.add(key)
 
     def __iter__(self) -> Iterator[str]:
+        if self._dirty or self._deleted:
+            return iter(sorted(self._overlay_keys()))
         rows = self._conn.execute("SELECT key FROM freeai_state")
-        if not self._dirty and not self._deleted:
-            return iter(sorted(key for (key,) in rows))
-        stored = {key for (key,) in rows}
-        return iter(sorted((stored | set(self._cache)) - self._deleted))
+        return iter(sorted(key for (key,) in rows))
 
     def __len__(self) -> int:
         if not self._dirty and not self._deleted:
             row = self._conn.execute("SELECT COUNT(*) FROM freeai_state").fetchone()
             return int(row[0])
-        return sum(1 for _ in self)
+        return len(self._overlay_keys())
+
+    def _overlay_keys(self) -> set[str]:
+        keys = {key for (key,) in self._conn.execute("SELECT key FROM freeai_state")}
+        keys.update(self._dirty)
+        keys.difference_update(self._deleted)
+        return keys
 
     def keys_with_prefix(self, prefix: str) -> Iterator[str]:
         """Keys that start with ``prefix``, including unflushed cache overlays."""
