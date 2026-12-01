@@ -245,6 +245,15 @@ def test_cooldown_policy():
     assert policy.duration(FailureKind.NOT_ENTITLED, 1, None) == 86400
 
 
+@pytest.mark.parametrize(
+    ("base", "failures", "expected"),
+    [(15.0, 1025, 900.0), (0.0, 5000, 0.0), (5e-324, 1025, 2.0**-50)],
+)
+def test_long_failure_streak_still_respects_backoff(base, failures, expected):
+    policy = CooldownPolicy(unavailable=base)
+    assert policy.duration(FailureKind.UNAVAILABLE, failures, None) == expected
+
+
 def test_cooldown_ignores_corrupt_entries():
     from freeai.cooldown import cooldown_fail, cooldown_failures, cooldown_ready_at, cooldown_snapshot
 

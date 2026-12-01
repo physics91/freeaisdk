@@ -64,7 +64,13 @@ class CooldownPolicy:
             FailureKind.RATE_LIMIT: self.rate_limit,
             FailureKind.PROVIDER_RATE_LIMIT: self.provider_rate_limit,
         }.get(kind, self.unavailable)
-        return min(base * 2.0 ** (failures - 1), self.max_backoff)
+        if failures <= 0:
+            return min(base * 2.0 ** (failures - 1), self.max_backoff)
+        try:
+            delay = math.ldexp(base, failures - 1)  # scale directly, even when the multiplier would overflow
+        except OverflowError:
+            delay = math.copysign(math.inf, base)
+        return min(delay, self.max_backoff)
 
 
 def _cooldown_entry(tx: State, key: str) -> dict[str, Any] | None:
