@@ -236,8 +236,10 @@ class _SQLiteView(MutableMapping[str, Any]):
 
     def _prefix_overlay(self, prefix: str, stored: set[str]) -> list[str]:
         """Sorted keys under ``prefix`` with the same overlay contract as ``__iter__``."""
-        cached = {key for key in self._cache if key.startswith(prefix)}
-        return sorted((stored | cached) - self._deleted)
+        # Read-only cache entries already came from the table.
+        stored.update(key for key in self._dirty if key.startswith(prefix))
+        stored.difference_update(self._deleted)
+        return sorted(stored)
 
     def flush(self) -> None:
         if self._deleted:
