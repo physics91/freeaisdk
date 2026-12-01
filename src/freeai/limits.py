@@ -525,18 +525,21 @@ def _pending_row(entry: Any) -> list[float] | None:
 def _pending_total(tx: State, key: str, now: float, reading_sent_at: float | None = None) -> float:
     """Reservations to add to a reading: all that are alive, or those the reading cannot contain yet."""
     store_key = _PENDING_PREFIX + key
-    raw = tx.get(store_key)
-    entries = dict(raw) if isinstance(raw, dict) else {}
+    entries = tx.get(store_key, {})
+    if not isinstance(entries, dict):
+        del tx[store_key]  # remove a corrupt non-dict value
+        return 0
+    if not entries:
+        return 0
     live: dict[str, list[float]] = {}
     for rid, entry in entries.items():
         row = _pending_row(entry)
         if row is not None and row[1] > now:
             live[rid] = row
-    # Drop expired/corrupt rows, and replace a corrupt non-dict value left in the store.
-    if not isinstance(raw, dict) or len(live) != len(entries):
+    if len(live) != len(entries):
         if live:
             tx[store_key] = live
-        elif store_key in tx:
+        else:
             del tx[store_key]
     counted = None if reading_sent_at is None else reading_sent_at - ACCEPT_MARGIN
     return sum(
