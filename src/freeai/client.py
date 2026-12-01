@@ -616,7 +616,8 @@ class FreeAI(_ClientBase):
                             served = chunk.model
                         elif chunk.model != served:
                             chunk = replace(chunk, model=served)
-                        emitted.append(chunk.text)
+                        if chunk.text:
+                            emitted.append(chunk.text)
                         yield chunk
             except ProviderFailure as failure:
                 if plan.failed(target, failure, started, usage=usage):
