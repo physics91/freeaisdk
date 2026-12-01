@@ -187,7 +187,8 @@ class Kilo(Provider):
                 self.name, item, is_router=is_router, trains_on_prompts=trains if isinstance(trains, bool) else None
             )
             models.append(model)
-        return sorted(models, key=lambda m: m.is_router)
+        models.sort(key=lambda m: m.is_router)
+        return models
 
 
 class Requesty(Provider):

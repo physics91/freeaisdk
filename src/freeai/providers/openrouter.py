@@ -67,7 +67,8 @@ class OpenRouter(Provider):
     def _parse_catalog(self, body: Any) -> list[ModelInfo]:
         today = datetime.now(UTC).date().isoformat()
         models = [m for item in _catalog_items(body) if (m := self._free_model(item, today))]
-        return sorted(models, key=lambda m: m.is_router)  # stable: keeps API order, routers last
+        models.sort(key=lambda m: m.is_router)  # stable: keeps API order, routers last
+        return models
 
     def _free_model(self, item: dict[str, Any], today: str) -> ModelInfo | None:
         if not isinstance(item.get("id"), str):
