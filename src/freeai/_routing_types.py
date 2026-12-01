@@ -77,9 +77,10 @@ def _learned_key(sid: str) -> str:
     return f"ql:{sid}"
 
 
-_LEARNED_WINDOWS = frozenset({"minute", "hour", "day", "month"})
-_LEARNED_UNITS = frozenset({"requests", "tokens", "output_tokens"})
-_LEARNED_SCOPES = frozenset({"model", "provider"})
+# Stored JSON fields may be lists or objects, so membership must not require a hash.
+_LEARNED_WINDOWS = ("minute", "hour", "day", "month")
+_LEARNED_UNITS = ("requests", "tokens", "output_tokens")
+_LEARNED_SCOPES = ("model", "provider")
 
 
 def _learned_identity(entry: Mapping[str, Any]) -> tuple[Any, Any, Any, Any] | None:

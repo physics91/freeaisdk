@@ -452,6 +452,20 @@ def test_observe_upserts_learned_limits_by_identity(clock):
     ]
 
 
+def test_malformed_learned_limits_do_not_hide_valid_windows(clock):
+    provider = make_provider(FakeServer())
+    ai = make(FakeServer(), clock, provider)
+    key = _learned_key(provider.state_id)
+    valid = {"per": "day", "unit": "requests", "scope": "model", "model": "m1", "amount": 8}
+    with ai._router.store.transaction() as tx:
+        tx[key] = [valid | {field: value} for field in ("per", "unit", "scope") for value in ([], {})] + [valid]
+        limits = ai._router._limits(tx, provider, "m1")
+        assert [(limit.per, limit.amount) for limit in limits] == [("day", 8)]
+    ai._router.observe("p", "m1", [RateSnapshot("day", "requests", 12, 11)])
+    with ai._router.store.transaction() as tx:
+        assert tx[key] == [valid | {"amount": 12}]
+
+
 def test_compiled_globs_match_fnmatchcase():
     patterns = ("*flash*", "provider:exact", "a_b%", "*-mini*", "CASE", "")
     samples = (
