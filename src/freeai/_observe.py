@@ -124,7 +124,7 @@ class Observe:
                     left = float(until) - now
                 except (TypeError, ValueError, OverflowError):
                     continue
-                if left <= 0:
+                if not (left > 0):  # excludes NaN as well as expired cooldowns
                     continue
                 sid, sep, model_id = key.removeprefix("cd:m:").partition("|")
                 if not sep:

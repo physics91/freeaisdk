@@ -541,6 +541,24 @@ def test_sqlite_store_shares_cooldowns_between_clients(tmp_path, clock):
     assert other.models_called == ["m2"]
 
 
+@pytest.mark.parametrize("until", ["NaN", math.nan])
+def test_nan_model_cooldown_preserves_provider_wait(until, clock, server):
+    provider = make_provider(server, models=["m1"])
+    store = MemoryStore()
+    with make(server, clock, provider, store=store) as ai:
+        with store.transaction() as tx:
+            tx[f"cd:m:{provider.state_id}|m1"] = {"until": until, "failures": 2}
+            tx[f"cd:p:{provider.state_id}"] = {"until": clock.now + 10}
+        assert ai.status() == {"models": {}, "providers": {"p": 10}}
+        with pytest.raises(ExhaustedError) as blocked:
+            ai.chat("hi")
+        assert blocked.value.next_available_in == 10
+        assert not server.calls
+        clock.now += 10
+        assert ai.chat("hi").requested_model == "m1"
+        assert ai.status() == {"models": {}, "providers": {}}
+
+
 def test_stream_header_write_rollback_clears_pending_but_keeps_charge(tmp_path, clock):
     server = FakeServer().on(
         "m1", ok(headers={"x-ratelimit-limit-requests-day": "50", "x-ratelimit-remaining-requests-day": "49"})

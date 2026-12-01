@@ -85,7 +85,8 @@ def _cooldown_until(entry: Mapping[str, Any] | None) -> float:
         value = entry.get("until", 0.0)
         if isinstance(value, bool):
             return 0.0
-        return float(value)
+        until = float(value)
+        return 0.0 if math.isnan(until) else until  # positive infinity is a permanent auth cooldown
     except (TypeError, ValueError, OverflowError):
         return 0.0
 
