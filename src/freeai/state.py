@@ -235,10 +235,10 @@ class _SQLiteView(MutableMapping[str, Any]):
 
     def flush(self) -> None:
         if self._deleted:
-            self._conn.executemany("DELETE FROM freeai_state WHERE key = ?", [(key,) for key in self._deleted])
+            self._conn.executemany("DELETE FROM freeai_state WHERE key = ?", ((key,) for key in self._deleted))
         if self._dirty:
             self._conn.executemany(
                 "INSERT INTO freeai_state (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                [(key, json.dumps(self._cache[key], separators=(",", ":"))) for key in self._dirty],
+                ((key, json.dumps(self._cache[key], separators=(",", ":"))) for key in self._dirty),
             )
