@@ -49,11 +49,23 @@ def _coerce_numeric_params(payload: dict[str, Any]) -> None:
     for name, convert in _NUMERIC_PARAMS.items():
         if name not in payload:
             continue
-        number = _finite_float(payload[name])
-        if number is not None:
-            value = convert(number)
-            if payload[name] != value:
-                payload[name] = value
+        raw = payload[name]
+        number = _finite_float(raw)
+        if number is None:
+            continue
+        if convert is int:
+            if type(raw) is int:
+                continue
+            if type(raw) is str and abs(number) >= 2**53:
+                # Adjacent integers can round to the same float here.
+                try:
+                    payload[name] = int(raw)
+                    continue
+                except ValueError:
+                    pass  # keep the usual numeric coercion for e.g. exponent notation
+        value = convert(number)
+        if raw != value:
+            payload[name] = value
 
 
 class PreparePolicy:

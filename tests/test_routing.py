@@ -520,6 +520,14 @@ def test_prepare_coerces_string_token_limits():
     assert sampled.payload["seed"] == 7
 
 
+@pytest.mark.parametrize("seed", [2**63 - 1, str(2**63 - 1), -(2**53 + 1), str(-(2**53 + 1))])
+def test_large_integer_seed_reaches_provider_exactly(clock, server, seed):
+    with make(clock, plain(server)) as ai:
+        ai.chat("hi", seed=seed)
+    assert server.calls[0]["seed"] == int(seed)
+    assert type(server.calls[0]["seed"]) is int
+
+
 def test_catalog_empty_supported_parameters_means_unknown():
     model = _catalog_model("p", {"id": "x", "supported_parameters": []})
     assert model.supported_parameters is None
