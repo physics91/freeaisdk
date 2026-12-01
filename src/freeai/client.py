@@ -427,6 +427,7 @@ class FreeAI(_ClientBase):
                 if self._wakeups is not None:
                     self._wakeups.wake_all()
                 raise
+        items.clear()  # a returned error's traceback can keep the worker's input list alive
         return cast(list[ChatResponse | FreeAIError], results)  # every index has completed
 
     def _chat(

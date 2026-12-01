@@ -1,9 +1,11 @@
 """Waiting for quota: ``max_wait`` per call, ``batch()`` on both clients, and the proxy's bound on it."""
 
 import asyncio
+import gc
 import math
 import threading
 import time
+import weakref
 from typing import Any
 
 import httpx
@@ -102,6 +104,35 @@ def test_batch_reports_each_failure_in_place(clock):
     assert (first.text, third.text) == ("A", "C")  # type: ignore[union-attr]
     assert isinstance(second, ExhaustedError)
     assert second.attempts[0].kind is FailureKind.BAD_REQUEST
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_retaining_batch_error_does_not_retain_successful_inputs(clock, asynchronous):
+    class Prompt(str):
+        pass
+
+    refs = []
+
+    def prompts():
+        for text in ("a", "bad", "c"):
+            prompt = Prompt(text)
+            refs.append(weakref.ref(prompt))
+            yield prompt
+
+    p = provider(FakeServer().on("m1", echo))
+
+    async def run():
+        async with AsyncFreeAI(p, clock=clock) as ai:
+            return (await ai.batch(prompts(), concurrency=1))[1]
+
+    if asynchronous:
+        failure = asyncio.run(run())
+    else:
+        with FreeAI(p, clock=clock) as ai:
+            failure = ai.batch(prompts(), concurrency=1)[1]
+    assert isinstance(failure, ExhaustedError)
+    gc.collect()
+    assert refs[0]() is None and refs[2]() is None
 
 
 def test_batch_stops_and_wakes_what_is_waiting_on_any_other_error(clock):
