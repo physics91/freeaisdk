@@ -122,7 +122,7 @@ class Observe:
                     if isinstance(until, bool):
                         continue
                     left = float(until) - now
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     continue
                 if left <= 0:
                     continue

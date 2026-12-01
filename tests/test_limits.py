@@ -504,6 +504,7 @@ def test_status_single_pass_reads_models_for_all_providers(clock):
     with store.transaction() as tx:
         tx[f"cd:m:{first.providers[0].state_id}|m1"] = {"until": clock.now + 10, "failures": 1}
         tx[f"cd:m:{second.providers[0].state_id}|m2"] = {"until": clock.now + 20, "failures": 1}
+        tx[f"cd:m:{second.providers[0].state_id}|broken"] = {"until": 10**500}
         tx[f"cd:p:{first.providers[0].state_id}"] = {"until": clock.now + 5, "failures": 1}
     combined = FreeAI(
         [first.providers[0], second.providers[0]], clock=clock, sleep=clock.sleep, store=store, max_wait=0.0

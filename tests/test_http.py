@@ -269,6 +269,17 @@ def test_cooldown_ignores_corrupt_entries():
     assert "z" not in cooldown_snapshot(tx, "cd:p:", 0.0)
 
 
+def test_cooldown_recovers_overflowing_fields_independently():
+    from freeai.cooldown import cooldown_fail, cooldown_failures, cooldown_ready_at
+
+    tx = {"gone": {"until": float("inf"), "failures": float("inf")}, "expired": {"until": 10**500, "failures": 2}}
+    assert cooldown_failures(tx, "gone") == 0
+    assert cooldown_ready_at(tx, "gone") == float("inf")
+    assert cooldown_ready_at(tx, "expired") == 0
+    assert cooldown_fail(tx, "expired", FailureKind.UNAVAILABLE, None, 100.0, CooldownPolicy()) == 60.0
+    assert tx["expired"] == {"until": 160.0, "failures": 3}
+
+
 def test_zone_is_cached():
     assert _zone("America/Los_Angeles") is _zone("America/Los_Angeles")
     assert _zone("UTC") is _zone("UTC")

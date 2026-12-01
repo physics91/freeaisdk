@@ -86,7 +86,7 @@ def _cooldown_until(entry: Mapping[str, Any] | None) -> float:
         if isinstance(value, bool):
             return 0.0
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
 
 
@@ -98,7 +98,7 @@ def _cooldown_failure_count(entry: Mapping[str, Any] | None) -> int:
         if isinstance(value, bool):
             return 0
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
