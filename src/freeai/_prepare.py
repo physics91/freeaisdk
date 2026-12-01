@@ -89,7 +89,10 @@ class PreparePolicy:
         _coerce_numeric_params(payload)
         # Only choices[0] is read; extra choices burn quota and some providers reject n != 1.
         payload.pop("n", None)
-        parameters = set(require) | {name for name in _CAPABILITY_PARAMS if _param_active(payload.get(name))}
+        parameters = set(require)
+        for name in _CAPABILITY_PARAMS:
+            if name in payload and _param_active(payload[name]):
+                parameters.add(name)
         modalities, chars, attachments = _input_stats(chat_messages)
         requirements = Requirements(frozenset(parameters), modalities, min_context)
         models: tuple[str, ...] = (model,) if isinstance(model, str) else tuple(model or ())
