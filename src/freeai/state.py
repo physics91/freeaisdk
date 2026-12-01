@@ -192,6 +192,9 @@ class _SQLiteView(MutableMapping[str, Any]):
         return iter(sorted((stored | set(self._cache)) - self._deleted))
 
     def __len__(self) -> int:
+        if not self._dirty and not self._deleted:
+            row = self._conn.execute("SELECT COUNT(*) FROM freeai_state").fetchone()
+            return int(row[0])
         return sum(1 for _ in self)
 
     def keys_with_prefix(self, prefix: str) -> Iterator[str]:
