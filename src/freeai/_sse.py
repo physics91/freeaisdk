@@ -188,6 +188,9 @@ def _decode_event(data: list[str], event: str) -> Iterator[Any]:
     try:
         parsed = json.loads(payload)
     except json.JSONDecodeError:
+        if len(data) == 1:
+            logger.debug("skipping undecodable SSE data: %.200s", payload)
+            return
         # Tolerate servers that separate events with single newlines.
         for line in data:
             if line.strip() == "[DONE]":
