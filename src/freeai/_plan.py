@@ -269,9 +269,10 @@ class Plan:
         router = self.router
         provider = router.provider(model)
         sid = provider.state_id
-        covered = _covered(failure.snapshots, snapshots, self._admitted)
         committed = False
         try:
+            observations = [*failure.snapshots, *snapshots]
+            covered = _covered(observations, self._admitted)
             with router._lock, router.store.transaction() as tx:
                 if reservation.keys:
                     pending_drop(tx, reservation.id, reservation.keys)
@@ -298,7 +299,7 @@ class Plan:
                 quota_adjust(tx, limits, sid, model.id, "output_tokens", output_delta, now, provider.reset_tz)
                 if not failure.reached and reservation.keys and cost.requests:
                     quota_adjust(tx, limits, sid, model.id, "requests", -cost.requests, now, provider.reset_tz)
-                router._observe_tx(tx, provider.name, model.id, [*failure.snapshots, *snapshots], sent_at)
+                router._observe_tx(tx, provider.name, model.id, observations, sent_at)
                 if failure.scope is not Scope.REQUEST:
                     router.health.record(model.key, False, now - started)
                 if failure.kind is FailureKind.UNAVAILABLE and router.retry_budget is not None:

@@ -15,6 +15,7 @@ from freeai import (
     ModelInfo,
     Provider,
     ProviderFailure,
+    RateSnapshot,
     RetryBudget,
     StreamInterrupted,
 )
@@ -24,7 +25,7 @@ from freeai._plan import Plan
 from freeai._routing_types import _total_tokens
 from freeai._sse import EventReader
 from freeai.health import HealthStats
-from freeai.limits import rpm, tpm
+from freeai.limits import rpd, rpm, tpm
 from freeai.providers._catalog import _catalog_model
 from freeai.types import Requirements
 
@@ -319,6 +320,41 @@ def test_http_error_keeps_request_quota_after_cooldown(clock):
         ai.chat("hi")
     assert info.value.next_available_in == pytest.approx(45.0)  # rpm TAT still held
     assert server.models_called == ["m1"]
+
+
+def test_failed_attempt_applies_one_shot_snapshot_to_next_request(clock):
+    server = FakeServer()
+    ai = make(clock, plain(server, models=["m1"]))
+    plan = ai._plan(ai._request("hi", None, None, (), None, {}), None, None)
+    target = plan.next()
+    assert isinstance(target, ModelInfo)
+    readings = iter([RateSnapshot("day", "requests", 5, 0, reset_in=90)])
+    plan.failed(target, ProviderFailure(FailureKind.BAD_REQUEST, "rejected"), clock.now, readings)
+
+    with pytest.raises(ExhaustedError) as info:
+        ai.chat("next")
+    assert info.value.next_available_in == pytest.approx(91)
+    assert server.models_called == []
+
+
+def test_failed_snapshot_iterator_does_not_strand_a_probe(clock):
+    ai = make(clock, plain(FakeServer(), models=["m1"], limits=[rpd(1, estimate=True)]))
+    ai.chat("use the declared allowance")
+    plan = ai._plan(ai._request("probe", None, None, (), None, {}), None, None)
+    target = plan.next()
+    assert isinstance(target, ModelInfo) and plan._probed
+    error = ValueError("incomplete readings")
+
+    def readings():
+        yield RateSnapshot("day", "requests", 5, 0)
+        raise error
+
+    with pytest.raises(ValueError) as info:
+        plan.failed(target, ProviderFailure(FailureKind.BAD_REQUEST, "rejected"), clock.now, readings())
+    assert info.value is error
+    with ai._router.store.transaction() as tx:
+        assert not any(key.startswith("p:") for key in tx)
+    assert ai.chat("another probe").text == "hello"
 
 
 def test_empty_completion_keeps_request_quota(clock):
