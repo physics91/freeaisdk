@@ -101,10 +101,11 @@ class Plan:
             raise ExhaustedError("deadline exceeded", self.attempts)
         if self._budget_spent:
             raise ExhaustedError("upstream failures are widespread; the retry budget is spent", self.attempts)
+        skipped = self._skipped
         remaining = [
             m
             for m in self.ordered
-            if m.key not in self._skipped
+            if (not skipped or m.key not in skipped)
             and self._rejected_by.get(m.provider, 0) < _MAX_BAD_REQUESTS_PER_PROVIDER
             and (m.context_length is None or m.context_length >= self._min_context)
         ]
