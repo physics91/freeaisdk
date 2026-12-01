@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from dataclasses import dataclass
 
 
@@ -21,10 +22,10 @@ class HealthStats:
 
     def __init__(self, alpha: float = 0.3) -> None:
         self.alpha = alpha
-        self._stats: dict[str, _Ewma] = {}
+        self._stats: defaultdict[str, _Ewma] = defaultdict(_Ewma)
 
     def record(self, key: str, ok: bool, latency: float) -> None:
-        stat = self._stats.setdefault(key, _Ewma())
+        stat = self._stats[key]
         a = self.alpha if stat.samples else 1.0
         stat.success = (1 - a) * stat.success + a * (1.0 if ok else 0.0)
         if ok and math.isfinite(latency):
