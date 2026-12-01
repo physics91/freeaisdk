@@ -121,7 +121,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     params["max_tokens"] = args.max_tokens
                 if args.stream:
                     for chunk in ai.stream(args.prompt, system=args.system, model=args.model, **params):
-                        print(chunk.text, end="", flush=True)
+                        if chunk.text:
+                            print(chunk.text, end="", flush=True)
                     print()
                 else:
                     response = ai.chat(args.prompt, system=args.system, model=args.model, **params)
