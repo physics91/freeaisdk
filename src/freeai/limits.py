@@ -622,14 +622,17 @@ def _window_add(limit: Limit, state: Any, amount: float, now: float, tz: str) ->
         if served is not None:
             added_tat["served"] = served  # the platform's count, if it reported one
         return added_tat
-    used = _used_in_period(limit, state, now, tz)
-    added: dict[str, Any] = {"used": max(0.0, used + amount), **size}
-    if state and _in_window(limit, state, now, tz):
+    period = None if limit.per in _ROLLING_BY_DEFAULT else _period(limit.per, now, tz)
+    used = 0.0
+    seen = None
+    if state and _in_window(limit, state, now, tz, period):
+        used = _quota_number(state.get("used")) or 0.0
         seen = _quota_number(state.get("seen"))
-        if seen is not None:
-            added["seen"] = seen  # the platform's count for this window, if it reported one
-    if limit.per not in _ROLLING_BY_DEFAULT:
-        added["period"] = _period(limit.per, now, tz)
+    added: dict[str, Any] = {"used": max(0.0, used + amount), **size}
+    if seen is not None:
+        added["seen"] = seen  # the platform's count for this window, if it reported one
+    if period is not None:
+        added["period"] = period
     until = _window_end(limit.per, state, now)
     if until is not None:
         added["until"] = until
@@ -689,14 +692,14 @@ def _used_in_period(limit: Limit, state: dict[str, Any] | None, now: float, tz: 
     return _quota_number(state.get("used")) or 0.0
 
 
-def _in_window(limit: Limit, state: dict[str, Any], now: float, tz: str) -> bool:
+def _in_window(limit: Limit, state: dict[str, Any], now: float, tz: str, period: str | None = None) -> bool:
     """Whether ``now`` is still in the fixed window ``state`` counts."""
     until = _quota_number(state.get("until")) if "until" in state else None
     if until is not None:  # the server said when this window resets
         return now < until + EDGE_MARGIN
     if "until" in state:
         return False  # corrupt until: do not trust this row
-    return bool(state.get("period") == _period(limit.per, now, tz))
+    return bool(state.get("period") == (_period(limit.per, now, tz) if period is None else period))
 
 
 def _window_end(per: Window, state: dict[str, Any] | None, now: float) -> float | None:
