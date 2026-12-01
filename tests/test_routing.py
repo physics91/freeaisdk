@@ -337,8 +337,9 @@ def test_failed_attempt_applies_one_shot_snapshot_to_next_request(clock):
     assert server.models_called == []
 
 
-def test_failed_snapshot_iterator_does_not_strand_a_probe(clock):
-    ai = make(clock, plain(FakeServer(), models=["m1"], limits=[rpd(1, estimate=True)]))
+@pytest.mark.parametrize("outcome", ["failed", "succeeded"])
+def test_snapshot_iterator_error_does_not_strand_a_probe(clock, outcome):
+    ai = make(clock, plain(FakeServer(), models=["m1"], limits=[rpd(1, estimate=True)], max_concurrency=1))
     ai.chat("use the declared allowance")
     plan = ai._plan(ai._request("probe", None, None, (), None, {}), None, None)
     target = plan.next()
@@ -350,7 +351,10 @@ def test_failed_snapshot_iterator_does_not_strand_a_probe(clock):
         raise error
 
     with pytest.raises(ValueError) as info:
-        plan.failed(target, ProviderFailure(FailureKind.BAD_REQUEST, "rejected"), clock.now, readings())
+        if outcome == "failed":
+            plan.failed(target, ProviderFailure(FailureKind.BAD_REQUEST, "rejected"), clock.now, readings())
+        else:
+            plan.succeeded(target, clock.now, snapshots=readings())
     assert info.value is error
     with ai._router.store.transaction() as tx:
         assert not any(key.startswith("p:") for key in tx)

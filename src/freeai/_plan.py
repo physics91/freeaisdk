@@ -351,10 +351,10 @@ class Plan:
         router = self.router
         provider = router.provider(model)
         sid = provider.state_id
-        snapshots = list(snapshots)
-        covered = _covered(snapshots, self._admitted)
         committed = False
         try:
+            snapshots = list(snapshots)
+            covered = _covered(snapshots, self._admitted)
             with router._lock, router.store.transaction() as tx:
                 if reservation.keys:
                     pending_drop(tx, reservation.id, reservation.keys)
