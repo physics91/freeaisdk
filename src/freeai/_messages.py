@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from ._routing_types import _usage_number
@@ -78,7 +78,7 @@ def to_response(model: ModelInfo, data: dict[str, Any], *, retry_on_empty: bool)
     )
 
 
-def to_chunk(model: ModelInfo, event: dict[str, Any]) -> StreamChunk:
+def to_chunk(model: ModelInfo, event: dict[str, Any], fallback_model: str | None = None) -> StreamChunk:
     raw_choices = event.get("choices")
     choices = raw_choices if isinstance(raw_choices, list) else []
     choice = choices[0] if choices and isinstance(choices[0], dict) else {}
@@ -91,7 +91,7 @@ def to_chunk(model: ModelInfo, event: dict[str, Any]) -> StreamChunk:
     return StreamChunk(
         text=content_text(delta.get("content")),
         provider=model.provider,
-        model=_response_str(event.get("model")) or model.id,
+        model=_response_str(event.get("model")) or fallback_model or model.id,
         reasoning=reasoning if isinstance(reasoning, str) else "",
         tool_calls=_tool_call_items(delta.get("tool_calls")),
         finish_reason=_response_str(choice.get("finish_reason")),
@@ -145,7 +145,7 @@ class _StreamOutput:
     finish_reason: str | None = None
 
     def feed(self, event: dict[str, Any]) -> StreamChunk | None:
-        chunk = to_chunk(self.target, event)
+        chunk = to_chunk(self.target, event, self.served)
         if chunk.usage is not None:
             self.usage = chunk.usage
         if chunk.finish_reason is not None:
@@ -155,13 +155,7 @@ class _StreamOutput:
         if not self.delivered and not chunk.has_output:
             return None  # role-only preambles do not commit the stream to a model
         self.delivered = True
-        wire_model = event.get("model")
-        if isinstance(wire_model, str) and wire_model:
-            self.served = wire_model
-        elif self.served is None:
-            self.served = chunk.model
-        elif chunk.model != self.served:
-            chunk = replace(chunk, model=self.served)
+        self.served = chunk.model
         if chunk.text:
             self.emitted.append(chunk.text)
         return chunk
