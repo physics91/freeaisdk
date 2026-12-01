@@ -269,9 +269,6 @@ class Admission:
                 # One window declared twice (a preset's default and the caller's ``rpm=``): the later
                 # one counts. Charging both would count every request twice in the same row.
                 by_key[limit.key(sid, model_id)] = limit
-        limits = list(by_key.values())
-        keys = set(by_key)
-        declared = set(keys)
         reported: set[str] = set()
         if learned is not None:
             entries = learned
@@ -295,14 +292,12 @@ class Admission:
                 continue
             observed = Limit(amount, per, unit, scope, source="observed")
             key = observed.key(sid, model_id)
-            if key in declared:
+            limit = by_key.setdefault(key, observed)  # keep a declaration or the first observation
+            if limit.estimate:
                 reported.add(key)
-            elif key not in keys:
-                limits.append(observed)
-                keys.add(key)
         if self.adapt:
-            limits = [self._effective(tx, limit, sid, model_id, reported) for limit in limits]
-        return limits
+            return [self._effective(tx, limit, sid, model_id, reported) for limit in by_key.values()]
+        return list(by_key.values())
 
     @staticmethod
     def _effective(tx: State, limit: Limit, sid: str, model_id: str, reported: set[str]) -> Limit:
