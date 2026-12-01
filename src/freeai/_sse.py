@@ -34,6 +34,9 @@ class SSEDecoder:
             return self._dispatch()
         if line.startswith(":"):
             return []
+        if type(line) is str and line.startswith("data: "):
+            self._data.append(line[6:])  # avoid copying the data value twice
+            return []
         name, _, value = line.partition(":")
         value = value.removeprefix(" ")
         if name == "data":
