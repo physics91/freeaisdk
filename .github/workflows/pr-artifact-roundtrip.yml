@@ -1,0 +1,51 @@
+name: Verify release artifact handoff
+on:
+  push:
+    branches: [ci/verify-remaining-prs]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      hashes: ${{ steps.hash.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv build
+      - id: hash
+        run: |
+          echo 'hashes<<END' >> "$GITHUB_OUTPUT"
+          sha256sum dist/*.whl dist/*.tar.gz | tee -a "$GITHUB_OUTPUT"
+          echo END >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          retention-days: 1
+
+  verify:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        download: [v4, v8]
+    steps:
+      - if: matrix.download == 'v4'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist
+          path: dist/
+      - if: matrix.download == 'v8'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Compare wheel and sdist with the build job
+        env:
+          EXPECTED: ${{ needs.build.outputs.hashes }}
+        run: |
+          test "$(find dist -type f | wc -l)" -eq 2
+          printf '%s\n' "$EXPECTED" | sha256sum --check --strict
