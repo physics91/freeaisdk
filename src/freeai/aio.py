@@ -274,7 +274,10 @@ class AsyncFreeAI(_ClientBase):
             await asyncio.gather(*pending, return_exceptions=True)
             raise
         items.clear()  # a returned error's traceback can keep the worker's input list alive
-        return cast(list[ChatResponse | FreeAIError], results)  # every index has completed
+        try:
+            return cast(list[ChatResponse | FreeAIError], results)  # every index has completed
+        finally:
+            results = []  # detach the worker frames without clearing the returned list
 
     async def models(
         self,

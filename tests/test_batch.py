@@ -106,12 +106,13 @@ def test_batch_reports_each_failure_in_place(clock):
     assert second.attempts[0].kind is FailureKind.BAD_REQUEST
 
 
-@pytest.mark.parametrize("asynchronous", [False, True])
-def test_retaining_batch_error_does_not_retain_successful_inputs(clock, asynchronous):
+@pytest.mark.parametrize("client", ["sync", "async", "eager"])
+def test_retaining_batch_error_does_not_retain_successful_inputs_or_responses(clock, client):
     class Prompt(str):
         pass
 
     refs = []
+    responses = []
 
     def prompts():
         for text in ("a", "bad", "c"):
@@ -121,18 +122,27 @@ def test_retaining_batch_error_does_not_retain_successful_inputs(clock, asynchro
 
     p = provider(FakeServer().on("m1", echo))
 
-    async def run():
-        async with AsyncFreeAI(p, clock=clock) as ai:
-            return (await ai.batch(prompts(), concurrency=1))[1]
+    def mark_response(_index, result):
+        if not isinstance(result, ExhaustedError):
+            marker = Prompt(result.text)
+            result.raw["marker"] = marker
+            responses.append(weakref.ref(marker))
 
-    if asynchronous:
+    async def run():
+        if client == "eager":
+            asyncio.get_running_loop().set_task_factory(asyncio.eager_task_factory)
+        async with AsyncFreeAI(p, clock=clock) as ai:
+            return (await ai.batch(prompts(), concurrency=1, on_result=mark_response))[1]
+
+    if client != "sync":
         failure = asyncio.run(run())
     else:
         with FreeAI(p, clock=clock) as ai:
-            failure = ai.batch(prompts(), concurrency=1)[1]
+            failure = ai.batch(prompts(), concurrency=1, on_result=mark_response)[1]
     assert isinstance(failure, ExhaustedError)
     gc.collect()
     assert refs[0]() is None and refs[2]() is None
+    assert len(responses) == 2 and all(ref() is None for ref in responses)
 
 
 def test_batch_stops_and_wakes_what_is_waiting_on_any_other_error(clock):
