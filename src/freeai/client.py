@@ -11,7 +11,7 @@ from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from contextlib import closing
 from dataclasses import replace
-from typing import Any, Self, Unpack
+from typing import Any, Self, Unpack, cast
 
 from ._core import (
     DEFAULT_EXCLUDE,
@@ -427,7 +427,7 @@ class FreeAI(_ClientBase):
                 if self._wakeups is not None:
                     self._wakeups.wake_all()
                 raise
-        return [result for result in results if result is not None]
+        return cast(list[ChatResponse | FreeAIError], results)  # every index has completed
 
     def _chat(
         self,
