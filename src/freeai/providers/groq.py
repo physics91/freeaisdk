@@ -40,8 +40,8 @@ class Groq(Provider):
 
     Accepting a request pre-charges its prompt (chat template included) plus ``max_tokens`` against
     the minute window and refunds the unused output when it ends. Measured on 2026-11-06 on the
-    three free models (``docs/research/2026-11-06-chat-app-load-test/data/groq-reserve-probe.jsonl``): the template added 15 to 74
-    tokens to a short prompt, hence ``prompt_overhead_tokens``. Without ``max_tokens`` the output
+    three free models (``docs/research/2026-11-06-chat-app-load-test/data/groq-reserve-probe.jsonl``): the template
+    added 15 to 74 tokens to a short prompt, hence ``prompt_overhead_tokens``. Without ``max_tokens`` the output
     reserve was 2 to 961 tokens: on gpt-oss mostly the length of a recent completion, on qwen with
     no pattern. It cannot be predicted, so the SDK keeps its generic 512; set ``max_tokens`` on Groq
     for an exact pre-charge. qwen also limits output tokens per minute (1000): one of 12 qwen
