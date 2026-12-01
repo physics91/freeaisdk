@@ -125,12 +125,12 @@ class CatalogMixin:
 
     def _drift(self, listed: list[ModelInfo]) -> CatalogDrift:
         pinned = tuple(model.id for model in self._static or ())
-        live = [model.id for model in listed]
+        live = {model.id for model in listed}
         return CatalogDrift(
             self.name,
             pinned,
-            missing=tuple(model_id for model_id in pinned if model_id not in set(live)),
-            unpinned=tuple(sorted(set(live) - set(pinned))),
+            missing=tuple(model_id for model_id in pinned if model_id not in live),
+            unpinned=tuple(sorted(live.difference(pinned))),
         )
 
     def _drift_unknown(self, exc: Exception) -> CatalogDrift:
