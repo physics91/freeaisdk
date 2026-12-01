@@ -286,8 +286,10 @@ def quota_adjust(
     tx: State, limits: list[Limit], provider: str, model_id: str, unit: Unit, delta: float, now: float, tz: str
 ) -> None:
     """Settle an estimate (``delta`` > 0 charges more, < 0 refunds)."""
+    if not delta:
+        return
     for limit in limits:
-        if limit.unit == unit and delta and math.isfinite(delta) and limit.applies_to(model_id):
+        if limit.unit == unit and math.isfinite(delta) and limit.applies_to(model_id):
             key = limit.key(provider, model_id)
             tx[key] = _window_add(limit, tx.get(key), delta, now, tz)
 
