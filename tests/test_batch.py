@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+import threading
 import time
 from typing import Any
 
@@ -119,6 +120,39 @@ def test_batch_stops_and_wakes_what_is_waiting_on_any_other_error(clock):
 
     with pytest.raises(TypeError, match="stream"):
         ai.batch(["a"], stream=True)  # a bad argument is no per-prompt failure
+
+
+def test_interrupted_batch_submission_wakes_started_requests(clock, monkeypatch):
+    import freeai.client as client
+
+    server = FakeServer()
+    ai = FreeAI(provider(server, limits=[rpm(1)]), clock=clock)
+    ai.chat("use the allowance")
+    sleeping = threading.Event()
+    woke = threading.Event()
+    interruption = KeyboardInterrupt()
+
+    def sleep(event, delay, version):
+        sleeping.set()
+        if not event.wait(2):
+            raise TimeoutError("submission left a worker asleep")
+        woke.set()
+        return True
+
+    class InterruptedPool(client.ThreadPoolExecutor):
+        def submit(self, *args, **kwargs):
+            if sleeping.is_set():
+                raise interruption
+            future = super().submit(*args, **kwargs)
+            assert sleeping.wait(2)
+            return future
+
+    monkeypatch.setattr(ai._wakeups, "_sleep", sleep)
+    monkeypatch.setattr(client, "ThreadPoolExecutor", InterruptedPool)
+    with pytest.raises(KeyboardInterrupt) as exc:
+        ai.batch(["waiting", "queued", "last"], concurrency=2)
+    assert exc.value is interruption and woke.is_set()
+    assert len(server.calls) == 1 and leftovers(ai) == ([], 0)
 
 
 def test_async_batch_keeps_order_and_reports_failures_in_place(clock):

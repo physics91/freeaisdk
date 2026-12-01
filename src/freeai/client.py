@@ -381,6 +381,8 @@ class FreeAI(_ClientBase):
             raise ValueError("concurrency must be >= 1")
         items = list(prompts)
         needs = tuple(require)
+        if not items:
+            return []
         results: list[ChatResponse | FreeAIError | None] = [None] * len(items)
         stop = threading.Event()
 
@@ -395,9 +397,27 @@ class FreeAI(_ClientBase):
             if on_result is not None and not stop.is_set():
                 on_result(index, result)
 
-        with ThreadPoolExecutor(max_workers=min(concurrency, max(1, len(items)))) as pool:
-            futures = [pool.submit(answer, index) for index in range(len(items))]
+        indices = iter(range(len(items)))
+        index_lock = threading.Lock()
+
+        def work() -> None:
             try:
+                while True:
+                    with index_lock:
+                        index = None if stop.is_set() else next(indices, None)
+                    if index is None:
+                        return
+                    answer(index)
+            except BaseException:
+                stop.set()
+                raise
+
+        workers = min(concurrency, len(items))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = []
+            try:
+                for _worker in range(workers):
+                    futures.append(pool.submit(work))
                 finished, _ = wait(futures, return_when=FIRST_EXCEPTION)
                 for future in finished:
                     future.result()  # raises what stopped the batch, if anything did
