@@ -38,7 +38,7 @@ from freeai.limits import (
     quota_ready_at,
     seconds_until,
 )
-from freeai.state import MemoryStore, _like_prefix
+from freeai.state import MemoryStore
 
 from .conftest import FakeClock, FakeServer, delta, error, ok, sse
 
@@ -560,14 +560,14 @@ def test_sqlite_flush_stores_compact_json(tmp_path):
         store.close()
 
 
-def test_sqlite_keys_with_prefix_matches_iter_and_escapes_like(tmp_path):
+def test_sqlite_literal_prefix_reads_include_transaction_changes(tmp_path):
     store = SQLiteStore(tmp_path / "prefix.db")
     try:
         with store.transaction() as tx:
             tx["cd:m:sid|alpha"] = {"until": 100.0, "failures": 1}
             tx["cd:m:sid|beta"] = {"until": 100.0, "failures": 1}
             tx["cd:m:other|gamma"] = {"until": 100.0, "failures": 1}
-            tx["cd:m:sid_x|delta"] = {"until": 100.0, "failures": 1}  # `_` must not be a LIKE wildcard
+            tx["cd:m:sid_x|delta"] = {"until": 100.0, "failures": 1}
             tx["plain%one"] = {"until": 100.0, "failures": 1}
             tx["plainXone"] = {"until": 100.0, "failures": 1}
             tx["CaseKey"] = {"until": 100.0, "failures": 1}
@@ -583,8 +583,8 @@ def test_sqlite_keys_with_prefix_matches_iter_and_escapes_like(tmp_path):
 
             assert list(tx.keys_with_prefix("plain%")) == ["plain%one"]
             assert "plainXone" not in tx.keys_with_prefix("plain%")
-            assert list(tx.keys_with_prefix("case")) == []  # LIKE must not beat startswith on ASCII case
-            assert _like_prefix("a_b%") == r"a\_b\%%"
+            assert list(tx.keys_with_prefix("case")) == []
+            assert list(tx.keys_with_prefix("cd:m:sid_")) == ["cd:m:sid_x|delta"]
 
             tx["cd:m:sid|dirty"] = {"until": 100.0, "failures": 1}
             del tx["cd:m:sid|alpha"]

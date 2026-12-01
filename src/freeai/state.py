@@ -196,12 +196,12 @@ class _SQLiteView(MutableMapping[str, Any]):
 
     def keys_with_prefix(self, prefix: str) -> Iterator[str]:
         """Keys that start with ``prefix``, including unflushed cache overlays."""
-        pattern = _like_prefix(prefix)
-        stored = {
-            row[0]
-            for row in self._conn.execute("SELECT key FROM freeai_state WHERE key LIKE ? ESCAPE '\\'", (pattern,))
-            if row[0].startswith(prefix)
-        }
+        stored: set[str] = set()
+        # The primary key's binary ordering puts all literal prefix matches together.
+        for (key,) in self._conn.execute("SELECT key FROM freeai_state WHERE key >= ? ORDER BY key", (prefix,)):
+            if not key.startswith(prefix):
+                break
+            stored.add(key)
         return iter(self._prefix_overlay(prefix, stored))
 
     def items_with_prefix(self, prefix: str) -> Iterator[tuple[str, Any]]:
@@ -210,12 +210,13 @@ class _SQLiteView(MutableMapping[str, Any]):
         Order matches :meth:`keys_with_prefix`. Values already in the write-back cache win over
         the row just read from SQLite.
         """
-        pattern = _like_prefix(prefix)
         stored: set[str] = set()
         for key, raw in self._conn.execute(
-            "SELECT key, value FROM freeai_state WHERE key LIKE ? ESCAPE '\\'", (pattern,)
+            "SELECT key, value FROM freeai_state WHERE key >= ? ORDER BY key", (prefix,)
         ):
-            if not key.startswith(prefix) or key in self._deleted:
+            if not key.startswith(prefix):
+                break
+            if key in self._deleted:
                 continue
             stored.add(key)
             if key not in self._cache:
@@ -241,9 +242,3 @@ class _SQLiteView(MutableMapping[str, Any]):
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 [(key, json.dumps(self._cache[key], separators=(",", ":"))) for key in self._dirty],
             )
-
-
-def _like_prefix(prefix: str) -> str:
-    """Turn a literal key prefix into a ``LIKE`` pattern with ``ESCAPE '\\'``."""
-    escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return escaped + "%"
