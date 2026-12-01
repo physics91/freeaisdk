@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
+from .cooldown import _cooldown_entry, _cooldown_failure_count, _cooldown_until
 from .limits import Cost, RateSnapshot, State, _finite_float
 from .types import Requirements
 
@@ -47,21 +48,22 @@ class Wait:
     group: frozenset[str] = field(default=frozenset(), compare=False)
 
 
-def _cooldown_bundle(tx: State, sid: str, *, scan_models: bool) -> tuple[Any, dict[str, Any], bool]:
-    """Provider cooldown entry plus optional authoritative model-id map for one ``state_id``.
+def _cooldown_bundle(tx: State, sid: str, *, scan_models: bool) -> tuple[float, str | None, dict[str, Any] | None]:
+    """Provider ready time, half-open probe key, and optional authoritative model-id map.
 
     When scanning multiple candidates with ``items_with_prefix``, the model map is complete for
     this transaction (missing id means ready). Otherwise callers use point lookups.
     """
-    provider_entry = tx.get(_provider_key(sid))
-    if not isinstance(provider_entry, dict):
-        provider_entry = None
+    key = _provider_key(sid)
+    entry = _cooldown_entry(tx, key)
+    ready = _cooldown_until(entry)
+    probe = key if _cooldown_failure_count(entry) > 0 else None
     items_with_prefix = getattr(tx, "items_with_prefix", None)
     if not scan_models or not callable(items_with_prefix):
-        return provider_entry, {}, False
+        return ready, probe, None
     prefix = f"cd:m:{sid}|"
     models = {key.removeprefix(prefix): entry for key, entry in items_with_prefix(prefix) if isinstance(entry, dict)}
-    return provider_entry, models, True
+    return ready, probe, models
 
 
 def _model_key(sid: str, model_id: str) -> str:

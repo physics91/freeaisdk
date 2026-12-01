@@ -20,7 +20,6 @@ from ._routing_types import (
     _cooldown_bundle,
     _learned_key,
     _model_key,
-    _provider_key,
 )
 from .cooldown import _cooldown_entry, _cooldown_failure_count, _cooldown_until
 from .limits import (
@@ -131,7 +130,7 @@ class Admission:
         """The candidate to send now, or None and when the first one will be ready."""
         earliest = math.inf
         learned_by_sid: dict[str, list[Any]] = {}
-        cooldown_by_sid: dict[str, tuple[Any, dict[str, Any], bool]] = {}
+        cooldown_by_sid: dict[str, tuple[float, str | None, dict[str, Any] | None]] = {}
         best: _Ready | None = None
         best_score = (0, 0.0)
         best_tier = -1
@@ -140,15 +139,13 @@ class Admission:
                 break  # a later group never beats a ready candidate of an earlier one
             provider = self._by_name[model.provider]
             sid = provider.state_id
-            model_key, provider_key = _model_key(sid, model.id), _provider_key(sid)
+            model_key = _model_key(sid, model.id)
             if sid not in cooldown_by_sid:
                 cooldown_by_sid[sid] = _cooldown_bundle(tx, sid, scan_models=len(candidates) > 1)
-            provider_entry, model_entries, authoritative = cooldown_by_sid[sid]
-            model_entry = model_entries.get(model.id) if authoritative else _cooldown_entry(tx, model_key)
+            provider_ready, provider_probe, model_entries = cooldown_by_sid[sid]
+            model_entry = model_entries.get(model.id) if model_entries is not None else _cooldown_entry(tx, model_key)
             model_ready = _cooldown_until(model_entry)
             model_failures = _cooldown_failure_count(model_entry)
-            provider_ready = _cooldown_until(provider_entry)
-            provider_failures = _cooldown_failure_count(provider_entry)
             ready = max(model_ready, provider_ready)
             # Skip learned/limits/cost work while a cooldown already keeps the candidate busy.
             if ready <= now:
@@ -167,9 +164,9 @@ class Admission:
                     probed = self._limit_probe(tx, limits, provider, model.id, cost, now)
                     if probed:
                         ready = now  # only estimates are in the way, and they are due for a probe
-                probes = [
-                    key for key, fails in ((model_key, model_failures), (provider_key, provider_failures)) if fails > 0
-                ]
+                probes = [model_key] if model_failures > 0 else []
+                if provider_probe is not None:
+                    probes.append(provider_probe)
                 if ready <= now and (self._slots_full(provider) or self._probing.intersection(probes)):
                     ready = now + _SLOT_POLL
                 if ready <= now:
