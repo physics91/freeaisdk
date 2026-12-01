@@ -106,7 +106,10 @@ def _covered(*groups: Iterable[RateSnapshot]) -> set[tuple[str, str]]:
 
 def _usage_number(value: Any) -> float | None:
     """Token counts from usage objects; JSON may send floats or numeric strings."""
-    return _finite_float(value)
+    try:
+        return _finite_float(value)
+    except OverflowError:
+        return None  # a JSON integer too large for the quota counters
 
 
 def _output_tokens(usage: Mapping[str, Any] | None) -> float | None:

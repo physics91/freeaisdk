@@ -7,8 +7,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from ._routing_types import _usage_number
 from .errors import FailureKind, ProviderFailure
+from .limits import _finite_float
 from .types import ChatResponse, Message, ModelInfo, StreamChunk
 
 Messages = str | Sequence[Message]
@@ -211,7 +211,7 @@ def _estimate_tokens(payload: Mapping[str, Any], chars: int, attachments: int) -
     # ``0`` is a valid reserve (falsy); only a missing/invalid value falls back to the default.
     if (output := payload.get("max_completion_tokens")) is None:
         output = payload.get("max_tokens")
-    parsed = _usage_number(output)
+    parsed = _finite_float(output)
     if parsed is None:
         parsed = float(_DEFAULT_OUTPUT_TOKENS)
     return float(chars // _CHARS_PER_TOKEN + attachments * _TOKENS_PER_ATTACHMENT + parsed)

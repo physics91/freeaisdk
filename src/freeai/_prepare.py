@@ -6,8 +6,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from ._messages import Messages, _estimate_tokens, _input_stats, _normalize_messages, _param_active
-from ._routing_types import Request, _usage_number
-from .limits import Cost
+from ._routing_types import Request
+from .limits import Cost, _finite_float
 from .providers import Provider
 from .types import ModelInfo, Requirements
 
@@ -49,7 +49,7 @@ def _coerce_numeric_params(payload: dict[str, Any]) -> None:
     for name, convert in _NUMERIC_PARAMS.items():
         if name not in payload:
             continue
-        number = _usage_number(payload[name])
+        number = _finite_float(payload[name])
         if number is not None:
             value = convert(number)
             if payload[name] != value:

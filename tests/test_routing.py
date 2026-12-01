@@ -561,10 +561,20 @@ def test_total_tokens_sums_partial_usage_fields():
     assert _total_tokens({"prompt_tokens": 10}) == 10.0
     assert _total_tokens({"completion_tokens": 0}) == 0.0
     assert _total_tokens({"total_tokens": "15.0"}) == 15.0
+    assert _total_tokens({"total_tokens": 10**500, "prompt_tokens": 3, "completion_tokens": 2}) == 5
     assert _total_tokens({"prompt_tokens": "10", "completion_tokens": "5"}) == 15.0
     assert _total_tokens({"total_tokens": True}) is None
     assert _total_tokens({}) is None
     assert _total_tokens(None) is None
+
+
+@pytest.mark.parametrize("name", ["max_tokens", "max_completion_tokens", "temperature"])
+def test_out_of_range_request_options_do_not_reach_provider(clock, name):
+    server = FakeServer()
+    ai = make(clock, plain(server))
+    with pytest.raises(OverflowError):
+        ai.chat("hi", **{name: 10**500})
+    assert not server.calls
 
 
 def test_health_latency_seeds_from_first_success_after_failures():

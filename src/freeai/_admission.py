@@ -21,13 +21,13 @@ from ._routing_types import (
     _learned_key,
     _model_key,
     _provider_key,
-    _usage_number,
 )
 from .cooldown import _cooldown_entry, _cooldown_failure_count, _cooldown_until
 from .limits import (
     Cost,
     Limit,
     State,
+    _finite_float,
     horizon_seconds,
     pending_add,
     pending_drop,
@@ -276,7 +276,7 @@ class Admission:
                 continue
             if entry.get("model") not in (None, model_id):
                 continue
-            amount = _usage_number(entry.get("amount"))
+            amount = _finite_float(entry.get("amount"))
             per, unit, scope = entry.get("per"), entry.get("unit"), entry.get("scope")
             if (
                 amount is None
