@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
 from contextlib import aclosing
 from dataclasses import replace
-from typing import Any, Self, Unpack
+from typing import Any, Self, Unpack, cast
 
 from ._core import (
     Messages,
@@ -235,37 +235,47 @@ class AsyncFreeAI(_ClientBase):
             raise ValueError("concurrency must be >= 1")
         items = list(prompts)  # before any request starts: an iterable that fails leaves nothing running
         needs = tuple(require)
-        slots = asyncio.Semaphore(concurrency)
+        results: list[ChatResponse | FreeAIError | None] = [None] * len(items)
 
-        async def answer(index: int) -> ChatResponse | FreeAIError:
+        async def answer(index: int) -> None:
             result: ChatResponse | FreeAIError
-            async with slots:
-                try:
-                    result = await self.chat(
-                        items[index],
-                        system=system,
-                        model=model,
-                        require=needs,
-                        min_context=min_context,
-                        max_attempts=max_attempts,
-                        deadline=deadline,
-                        max_wait=max_wait,
-                        **params,
-                    )
-                except FreeAIError as exc:
-                    result = exc
+            try:
+                result = await self.chat(
+                    items[index],
+                    system=system,
+                    model=model,
+                    require=needs,
+                    min_context=min_context,
+                    max_attempts=max_attempts,
+                    deadline=deadline,
+                    max_wait=max_wait,
+                    **params,
+                )
+            except FreeAIError as exc:
+                result = exc
+            results[index] = result
             if on_result is not None:
                 on_result(index, result)
-            return result
 
-        tasks = [asyncio.create_task(answer(index)) for index in range(len(items))]
+        pending: set[asyncio.Task[None]] = set()
         try:
-            return list(await asyncio.gather(*tasks))
+            for index in range(len(items)):
+                if len(pending) >= concurrency:
+                    done, _ = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    for task in done:
+                        task.result()
+                    pending.difference_update(done)
+                task = asyncio.create_task(answer(index))
+                pending.add(task)
+                if task.done():  # an eager task factory may already have run the callback
+                    task.result()
+            await asyncio.gather(*pending)
         except BaseException:
-            for task in tasks:
+            for task in pending:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(*pending, return_exceptions=True)
             raise
+        return cast(list[ChatResponse | FreeAIError], results)  # every index has completed
 
     async def models(
         self,

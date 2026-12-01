@@ -143,6 +143,38 @@ def test_async_batch_keeps_order_and_reports_failures_in_place(clock):
     assert left == ([], 0)
 
 
+@pytest.mark.parametrize("eager", [False, True])
+def test_async_batch_callback_failure_drains_active_requests_without_starting_more(eager, monkeypatch):
+    async def run():
+        if eager:
+            asyncio.get_running_loop().set_task_factory(asyncio.eager_task_factory)
+        started = []
+        stopped = asyncio.Event()
+        failure = RuntimeError("stop after this result")
+
+        async def chat(prompt, **kwargs):
+            started.append(prompt)
+            if prompt == "held":
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    stopped.set()
+            return prompt
+
+        def stop(index, result):
+            raise failure
+
+        async with AsyncFreeAI(provider(FakeServer())) as ai:
+            monkeypatch.setattr(ai, "chat", chat)
+            with pytest.raises(RuntimeError) as exc:
+                await ai.batch(["held", "ready", "queued"], concurrency=3 if eager else 2, on_result=stop)
+            assert exc.value is failure
+            assert stopped.is_set()
+            assert started == ["held", "ready"]
+
+    asyncio.run(run())
+
+
 def test_cancelling_an_async_batch_releases_requests_in_flight_and_waiting(clock):
     calls: list[str] = []
 
