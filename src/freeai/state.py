@@ -188,7 +188,10 @@ class _SQLiteView(MutableMapping[str, Any]):
         self._deleted.add(key)
 
     def __iter__(self) -> Iterator[str]:
-        stored = {row[0] for row in self._conn.execute("SELECT key FROM freeai_state")}
+        rows = self._conn.execute("SELECT key FROM freeai_state")
+        if not self._dirty and not self._deleted:
+            return iter(sorted(key for (key,) in rows))
+        stored = {key for (key,) in rows}
         return iter(sorted((stored | set(self._cache)) - self._deleted))
 
     def __len__(self) -> int:
