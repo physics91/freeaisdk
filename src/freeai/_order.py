@@ -133,7 +133,10 @@ class OrderPolicy:
 
 def _rank(model: ModelInfo, patterns: Sequence[str]) -> int:
     """Index of the first pattern matching the model's id or provider:id key, else len(patterns)."""
+    if not patterns:
+        return 0
+    key = model.key
     for index, matcher in enumerate(_compiled_globs(patterns)):
-        if matcher.match(model.key) is not None or matcher.match(model.id) is not None:
+        if matcher.match(key) is not None or matcher.match(model.id) is not None:
             return index
     return len(patterns)
