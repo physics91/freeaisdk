@@ -20,7 +20,7 @@ from freeai import (
     StreamInterrupted,
 )
 from freeai._core import Wait
-from freeai._messages import _estimate_tokens, content_text, to_chunk, to_response
+from freeai._messages import content_text, to_chunk, to_response
 from freeai._plan import Plan
 from freeai._routing_types import _total_tokens
 from freeai._sse import EventReader
@@ -481,19 +481,24 @@ def test_normalize_messages_rejects_non_mapping_items():
     ]
 
 
-def test_estimate_tokens_skips_null_text_parts():
-    payload = {"messages": [{"role": "user", "content": [{"type": "text", "text": None}]}]}
+def test_estimate_tokens_skips_null_text_parts(clock):
+    ai = make(clock, plain(FakeServer()))
+    messages = [{"role": "user", "content": [{"type": "text", "text": None}]}]
     # Default output reserve only; null text must not become len("None").
-    assert _estimate_tokens(payload) == float(512)
+    assert ai._request(messages, None, None, (), None, {}).cost.tokens == 512
 
 
-def test_estimate_tokens_honors_zero_max_tokens():
-    base = {"messages": [{"role": "user", "content": "hi"}]}
-    assert _estimate_tokens({**base, "max_tokens": 0}) == 0.0
-    assert _estimate_tokens({**base, "max_completion_tokens": 0}) == 0.0
-    assert _estimate_tokens({**base, "max_tokens": "100"}) == 100.0
-    assert _estimate_tokens({**base, "max_tokens": True}) == float(512)
-    assert _estimate_tokens(base) == float(512)
+def test_estimate_tokens_honors_zero_max_tokens(clock):
+    ai = make(clock, plain(FakeServer()))
+
+    def estimate(**params):
+        return ai._request("hi", None, None, (), None, params).cost.tokens
+
+    assert estimate(max_tokens=0) == 0.0
+    assert estimate(max_completion_tokens=0) == 0.0
+    assert estimate(max_tokens="100") == 100.0
+    assert estimate(max_tokens=True) == 512
+    assert estimate() == 512
 
 
 def test_prepare_coerces_string_token_limits():
@@ -502,7 +507,7 @@ def test_prepare_coerces_string_token_limits():
     prepare = PreparePolicy(aliases=ALIASES, allow_training=True, by_name={})
     request = prepare.prepare("hi", None, None, (), None, {"max_tokens": "50"})
     assert request.payload["max_tokens"] == 50
-    assert request.cost.tokens == _estimate_tokens(request.payload)
+    assert request.cost.tokens == 50
     both = prepare.prepare("hi", None, None, (), None, {"max_tokens": "1", "max_completion_tokens": "2.0"})
     assert both.payload["max_tokens"] == 1
     assert both.payload["max_completion_tokens"] == 2

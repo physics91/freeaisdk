@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from ._messages import Messages, _estimate_tokens, _input_modalities, _normalize_messages, _param_active
+from ._messages import Messages, _estimate_tokens, _input_stats, _normalize_messages, _param_active
 from ._routing_types import Request, _usage_number
 from .limits import Cost
 from .providers import Provider
@@ -90,7 +90,8 @@ class PreparePolicy:
         # Only choices[0] is read; extra choices burn quota and some providers reject n != 1.
         payload.pop("n", None)
         parameters = set(require) | {name for name in _CAPABILITY_PARAMS if _param_active(payload.get(name))}
-        requirements = Requirements(frozenset(parameters), _input_modalities(chat_messages), min_context)
+        modalities, chars, attachments = _input_stats(chat_messages)
+        requirements = Requirements(frozenset(parameters), modalities, min_context)
         models: tuple[str, ...] = (model,) if isinstance(model, str) else tuple(model or ())
         prefer: tuple[str, ...] = ()
         if len(models) == 1 and models[0] in self.aliases:
@@ -98,7 +99,7 @@ class PreparePolicy:
             models = ()
         elif len(models) == 1 and models[0] in ("auto", "freeai", "freeai/auto"):
             models = ()
-        return Request(payload, requirements, models, Cost(1.0, _estimate_tokens(payload)), prefer)
+        return Request(payload, requirements, models, Cost(1.0, _estimate_tokens(payload, chars, attachments)), prefer)
 
     def payload_for(self, model: ModelInfo, request: Request) -> dict[str, Any]:
         provider = self._by_name[model.provider]

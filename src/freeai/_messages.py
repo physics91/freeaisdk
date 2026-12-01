@@ -149,33 +149,31 @@ def _normalize_messages(messages: Messages, system: str | None) -> list[Message]
     return result
 
 
-def _input_modalities(messages: list[Message]) -> frozenset[str]:
+def _input_stats(messages: list[Message]) -> tuple[frozenset[str], int, int]:
+    """Modalities, text characters and attachment count in the normalized content."""
     found: set[str] = set()
+    chars = attachments = 0
     for message in messages:
         content = message.get("content")
-        if isinstance(content, list):
-            for part in content:
-                if isinstance(part, dict) and part.get("type") in _PART_MODALITY:
-                    found.add(_PART_MODALITY[part["type"]])
-    return frozenset(found)
-
-
-def _estimate_tokens(payload: Mapping[str, Any]) -> float:
-    """Prompt plus output reserve, in tokens; attachments count as a flat amount."""
-    chars = 0
-    attachments = 0
-    for message in payload.get("messages", []):
-        content = message.get("content") if isinstance(message, dict) else None
         if isinstance(content, str):
             chars += len(content)
         elif isinstance(content, list):
             for part in content:
-                if isinstance(part, dict) and part.get("type") == "text":
+                kind = part.get("type") if isinstance(part, dict) else None
+                if kind == "text":
                     text = part.get("text")
                     if isinstance(text, str):
                         chars += len(text)
                 else:
                     attachments += 1
+                    if kind is not None and (modality := _PART_MODALITY.get(kind)) is not None:
+                        found.add(modality)
+    return frozenset(found), chars, attachments
+
+
+def _estimate_tokens(payload: Mapping[str, Any], chars: int, attachments: int) -> float:
+    """Prompt plus output reserve, in tokens; attachments count as a flat amount."""
+    for message in payload.get("messages", []):
         if isinstance(message, dict) and message.get("tool_calls"):
             chars += len(json.dumps(message["tool_calls"], default=str))
     if payload.get("tools"):
