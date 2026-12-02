@@ -3,7 +3,6 @@
 import asyncio
 import json
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing, closing, suppress
 from queue import Queue
@@ -271,23 +270,42 @@ def _other_process(store: SQLiteStore):
     return other, reader, headers_go, go_on
 
 
-def test_threads_wake_when_another_process_frees_quota(tmp_path):
+def test_threads_wake_when_another_process_frees_quota(tmp_path, monkeypatch):
     store = SQLiteStore(tmp_path / "state.db")
     other, reader, headers_go, go_on = _other_process(store)
-    done: list[str] = []
-    with FreeAI(_provider(http_client=FakeServer().client()), store=store, max_wait=60) as ai:
-        waiter = threading.Thread(target=lambda: done.append(ai.chat("hi").text), daemon=True)
-        waiter.start()
-        time.sleep(0.3)  # waits about 43 s for the other client's reservation
-        started = time.monotonic()
-        headers_go.set()  # the other client's headers say only 10 tokens were used
-        waiter.join(5)
-        waited = time.monotonic() - started
-    go_on.set()
-    reader.join(5)
-    other.close()
-    store.close()
-    assert len(done) == 1 and waited < 5  # answered (by the default reply), not after ~43 s
+    monkeypatch.setattr("freeai.client._POLL_SECONDS", 0.01)
+    server = FakeServer()
+    versions: list[int] = []
+    try:
+        with server.client() as client, FreeAI(_provider(http_client=client), store=store, max_wait=60) as ai:
+            read_version = ai._wakeups._version
+            real_sleep = ai._wakeups._sleep
+
+            def poll() -> int:
+                current = read_version()
+                versions.append(current)
+                headers_go.set()  # the other connection can now commit its stream headers
+                return current
+
+            def wait_for_commit(event, delay, version):
+                assert not versions
+                with monkeypatch.context() as patch:
+                    patch.setattr(ai._wakeups, "_version", poll)  # record polls, not the initial mark
+                    assert real_sleep(event, min(delay, 5), version) and event.is_set()
+                assert versions[0] == version
+                return True
+
+            monkeypatch.setattr(ai._wakeups, "_sleep", wait_for_commit)
+            assert ai.chat("hi").text == "hello"
+            assert versions and versions[-1] != versions[0]
+            assert len(server.calls) == 1 and reader.is_alive() and not go_on.is_set()
+    finally:
+        headers_go.set()
+        go_on.set()
+        reader.join(5)
+        assert not reader.is_alive()
+        other.close()
+        store.close()
 
 
 def test_tasks_wake_when_another_process_frees_quota(tmp_path, monkeypatch):
