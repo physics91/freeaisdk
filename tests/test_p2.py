@@ -271,9 +271,19 @@ def test_proxy_stream_interrupted_omits_done(proxy, server):
     assert "interrupted" in payload["error"]["message"].lower() or "crashed" in payload["error"]["message"].lower()
 
 
-def test_proxy_stream_output_limit_emits_error_without_done(proxy, server):
+def test_proxy_delivers_reasoning_before_the_output_limit_error(proxy, server):
+    received = threading.Event()
+    timed_out = threading.Event()
     thinking = {"model": "x", "choices": [{"index": 0, "delta": {"reasoning": "..."}}]}
-    server.on(ALPHA, sse(thinking, delta(finish="length")))
+
+    def frames():
+        yield f"data: {json.dumps(thinking)}\n\n".encode()
+        if not received.wait(5):
+            timed_out.set()
+            return
+        yield f"data: {json.dumps(delta(finish='length'))}\n\ndata: [DONE]\n\n".encode()
+
+    server.on(ALPHA, httpx.Response(200, content=frames(), headers={"Content-Type": "text/event-stream"}))
     url = proxy().url
     with (
         httpx.Client(base_url=url, timeout=10) as http,
@@ -284,11 +294,22 @@ def test_proxy_stream_output_limit_emits_error_without_done(proxy, server):
         ) as response,
     ):
         assert response.status_code == 200
-        lines = [line for line in response.iter_lines() if line.startswith("data: ")]
-    assert all(line != "data: [DONE]" for line in lines)
-    payload = json.loads(lines[-1][6:])
+        lines = response.iter_lines()
+        payload = {}
+        try:
+            for line in lines:
+                if not line.startswith("data: "):
+                    continue
+                assert line != "data: [DONE]" and next(lines, None) == ""
+                payload = json.loads(line[6:])
+                if any(choice.get("delta", {}).get("reasoning") == "..." for choice in payload.get("choices", [])):
+                    received.set()
+            assert received.is_set() and not timed_out.is_set()
+        finally:
+            received.set()  # release the upstream generator even on a framing assertion
     assert payload["error"]["type"] == "invalid_request_error"
     assert payload["error"]["code"] == "output_limit"
+    assert server.models_called == [ALPHA]
 
 
 def test_proxy_maps_exhaustion_to_429_with_retry_after(proxy, server):
