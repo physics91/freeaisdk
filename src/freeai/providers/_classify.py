@@ -28,6 +28,7 @@ _DAILY_RE = re.compile(r"per[ -]day|daily|\brpd\b|\btpd\b|perday")
 _MONTHLY_RE = re.compile(r"per[ -]month|/ ?month|monthly")
 _BAD_KEY_RE = re.compile(r"api key not valid|invalid api key|incorrect api key|invalid_api_key")
 _NOT_ENTITLED_RE = re.compile(r"data policy|subscription|upgrade your plan|not available (?:on|for) your")
+_MESSAGE_LIMIT = 500
 
 
 def _parse_code_int(code: Any) -> int | None:
@@ -69,6 +70,12 @@ def _message(error: dict[str, Any], body: Any, code: int) -> str:
     if not isinstance(message, str) or not message:
         message = body.strip()[:200] if isinstance(body, str) and body.strip() else f"HTTP {code}"
     raw = _metadata(error).get("raw")
-    if isinstance(raw, str) and raw and raw not in message:
-        message = f"{message}: {raw}"
-    return message[:500]
+    if isinstance(raw, str) and raw:
+        bounded = type(message) is str and type(raw) is str
+        if bounded and len(message) >= _MESSAGE_LIMIT:
+            return message[:_MESSAGE_LIMIT]
+        if raw not in message:
+            if bounded:
+                raw = raw[: _MESSAGE_LIMIT - len(message)]
+            message = f"{message}: {raw}"
+    return message[:_MESSAGE_LIMIT]
