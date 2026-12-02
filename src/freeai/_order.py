@@ -178,7 +178,9 @@ class OrderPolicy:
         elif self.strategy == "round_robin" and group:
             offset = turn % len(group)
             if offset:
-                group = group[offset:] + group[:offset]
+                head = group[:offset]
+                del group[:offset]
+                group.extend(head)
         elif self.strategy == "health":
             group = self._power_of_two(group)
         return group
