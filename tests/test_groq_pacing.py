@@ -171,6 +171,19 @@ def test_groq_429_body_is_read_as_a_limit_reading(reason, expected):
     assert failure.snapshots == [expected]
 
 
+@pytest.mark.parametrize(
+    ("limit", "used"),
+    [("0", "0"), ("9" * 309, "1"), ("1000", "9" * 309)],
+    ids=["zero", "limit-overflow", "used-overflow"],
+)
+def test_groq_429_discards_unusable_body_reading_but_keeps_headers(limit, used):
+    body = {"error": {"message": f"Rate limit reached (OTPM): Limit {limit}, Used {used}"}}
+    headers = {"retry-after": "2", "x-ratelimit-limit-requests": "1000", "x-ratelimit-remaining-requests": "990"}
+    failure = Groq(api_key="k").classify(429, headers, body)
+    assert failure.kind is FailureKind.RATE_LIMIT and failure.retry_after == 2
+    assert failure.snapshots == [RateSnapshot("day", "requests", 1000, 990, rolling=True)]
+
+
 def test_groq_request_too_large_is_not_a_limit_reading():
     body = {
         "error": {

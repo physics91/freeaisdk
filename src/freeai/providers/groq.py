@@ -11,6 +11,7 @@ from .._http import Headers
 from ..errors import FailureKind, ProviderFailure, Scope
 from ..limits import RateSnapshot, Window, otpm, rpd, rpm, tpd, tpm
 from ._impl import _VERIFIED, Provider, Tier, Verdict
+from ._ratelimit import _number
 
 GROQ_FREE_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")
 _MEASURED = "2026-11-09"
@@ -102,7 +103,9 @@ class Groq(Provider):
         failure = super().classify(status, headers, body)
         match = _LIMIT_REACHED_RE.search(failure.message) if status == 429 else None
         if match:
-            limit, used = float(match[2]), float(match[3])
+            limit, used = _number(match[2]), _number(match[3])
+            if limit is None or limit <= 0 or used is None:
+                return failure
             if match[1] == "RPM":
                 failure.snapshots.append(RateSnapshot("minute", "requests", limit, limit - used, whole=True))
             else:
