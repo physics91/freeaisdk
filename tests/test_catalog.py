@@ -97,6 +97,33 @@ def test_price_catalog_respects_custom_response_decoder():
     assert model.id == "custom" and calls == [200]
 
 
+def test_refreshed_models_compare_the_modality_returned_by_the_decoder():
+    decoded = []
+
+    class CatalogResponse(httpx.Response):
+        def json(self):
+            rows = super().json()
+            decoded.append(rows[0]["architecture"]["input_modalities"][0])
+            return rows
+
+    ids = iter(["old:free", "new:free"])
+    transport = httpx.MockTransport(lambda _: CatalogResponse(200, json=[catalog_model(next(ids))]))
+    with httpx.Client(transport=transport) as http, FreeAI(OpenRouter("k", http_client=http)) as ai:
+        (old,) = ai.models()
+        (prior,) = old.input_modalities
+
+        class PriorModality(str):
+            __hash__ = str.__hash__
+
+            def __eq__(self, other):
+                return self is other or other is prior
+
+        probe = PriorModality(prior)
+        assert keys(ai.models(input_modalities=[probe])) == ["openrouter:old:free"]
+        result = ai.models(refresh=True, input_modalities=[probe])
+        assert keys(result) == (["openrouter:new:free"] if probe == decoded[1] else [])
+
+
 def test_unreadable_context_length_does_not_hide_other_free_models():
     pricing = {"prompt": "0", "completion": "0"}
     server = FakeServer(
