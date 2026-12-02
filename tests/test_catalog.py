@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -312,21 +313,22 @@ def test_audit_json_stdout_stays_clean_under_github(clock, capsys, monkeypatch):
     from freeai import OVH
     from freeai import __main__ as cli
 
-    live = ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")
-    groq = Groq(api_key="k", http_client=_listing(*live))
+    groq = Groq(api_key="k", models=["kept", "gone"], http_client=_listing("kept", "new/model-1"))
     monkeypatch.setattr(cli.FreeAI, "from_env", classmethod(lambda cls, **kwargs: FreeAI(groq, clock=clock)))
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
 
-    assert cli.main(["audit", "--json"]) == 0
-    out = capsys.readouterr().out
-    payload = __import__("json").loads(out)
-    assert payload[0]["provider"] == "groq"
+    assert cli.main(["audit", "--json"]) == 1
+    captured = capsys.readouterr()
+    (drift,) = json.loads(captured.out)
+    assert (drift["provider"], drift["missing"], drift["unpinned"]) == ("groq", ["gone"], ["new/model-1"])
+    assert "::error title=Pinned model gone (groq)::gone" in captured.err
+    assert "::notice title=Unpinned catalog candidate (groq)::new/model-1" in captured.err
 
     ovh = OVH(http_client=_listing(*OVH.default_models))
     monkeypatch.setattr(cli.FreeAI, "from_env", classmethod(lambda cls, **kwargs: FreeAI(ovh, clock=clock)))
     assert cli.main(["audit", "--json"]) == 0
     captured = capsys.readouterr()
-    __import__("json").loads(captured.out)
+    json.loads(captured.out)
     assert "coverage: only keyless" in captured.err
 
 
