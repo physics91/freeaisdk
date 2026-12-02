@@ -127,6 +127,34 @@ def test_catalog_preserves_integer_context_lengths_beyond_float_range():
         assert ai.models(min_context=length + 1) == []
 
 
+def test_catalog_drops_nested_capabilities_without_granting_missing_ones():
+    def row(name, inputs, params):
+        return {
+            "id": name,
+            "input_price": 0,
+            "output_price": 0,
+            "architecture": {"input_modalities": inputs},
+            "supported_parameters": params,
+        }
+
+    server = FakeServer(
+        {
+            "data": [
+                row("partial", ["image", {"type": "audio"}], ["tools", ["reasoning"]]),
+                row("invalid", [["image"]], [{"tools": True}]),
+                row("unknown", [], []),
+            ]
+        }
+    )
+    with server.client() as http, FreeAI(Requesty(api_key="k", http_client=http)) as ai:
+        partial, invalid, unknown = ai.models()
+        assert partial.input_modalities == {"image"} and partial.supported_parameters == {"tools"}
+        assert invalid.input_modalities == invalid.supported_parameters == frozenset()
+        assert unknown.input_modalities is unknown.supported_parameters is None
+        assert [m.id for m in ai.models(input_modalities=["image"], require=["tools"])] == ["partial", "unknown"]
+        assert [m.id for m in ai.models(input_modalities=["audio"], require=["reasoning"])] == ["unknown"]
+
+
 def test_capability_filters(make_ai):
     ai = make_ai()
     assert keys(ai.models(require=["tools"])) == ["openrouter:alpha/one:free", "openrouter:openrouter/free"]

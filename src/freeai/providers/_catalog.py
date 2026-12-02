@@ -86,6 +86,20 @@ def _as_int(value: Any) -> int | None:
     return int(number)
 
 
+def _catalog_capabilities(values: Any) -> frozenset[str] | None:
+    if not isinstance(values, list) or not values:
+        return None  # an empty wire list means "not reported"
+    try:
+        return frozenset(values)
+    except TypeError:
+        # Retry only plain JSON, not a custom decoder's hashing or iteration.
+        wire_types = (str, int, float, bool, type(None), dict, list)
+        if type(values) is not list or not all(any(type(v) is t for t in wire_types) for v in values):
+            raise
+        # An explicitly reported but unusable list must not grant unknown capabilities.
+        return frozenset(v for v in values if type(v) is not dict and type(v) is not list)
+
+
 def _catalog_model(
     provider: str, item: dict[str, Any], *, is_router: bool = False, trains_on_prompts: bool | None = None
 ) -> ModelInfo:
@@ -100,9 +114,8 @@ def _catalog_model(
         id=str(item["id"]),
         name=item.get("name") if isinstance(item.get("name"), str) else None,
         context_length=context if type(context) is int else _as_int(context),
-        input_modalities=frozenset(inputs) if isinstance(inputs, list) and inputs else None,
-        # Empty list means "not reported" (same as missing), not "supports nothing".
-        supported_parameters=frozenset(parameters) if isinstance(parameters, list) and parameters else None,
+        input_modalities=_catalog_capabilities(inputs),
+        supported_parameters=_catalog_capabilities(parameters),
         is_router=is_router,
         trains_on_prompts=trains_on_prompts,
     )
