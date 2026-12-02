@@ -437,6 +437,8 @@ def _size(state: dict[str, Any] | None) -> dict[str, Any]:
 
 def _finite_float(value: Any) -> float | None:
     """Parse a finite float; bools, non-numeric values, and inf/nan are rejected."""
+    if type(value) is float:
+        return value if math.isfinite(value) else None
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
