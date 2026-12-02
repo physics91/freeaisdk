@@ -1683,6 +1683,30 @@ def test_unsent_attempt_refunds_only_windows_charged_at_reservation(server, cloc
     assert server.models_called == ["m"]
 
 
+def test_http_failure_without_usage_keeps_a_peer_reported_token_window(server, clock):
+    store = MemoryStore()
+    requests = Limit(20, "month")
+    reserved_tokens = Limit(2000, "month", "tokens")
+    tokens = tpd(40)
+    provider = make_provider(server, models=["m"], limits=[requests, reserved_tokens])
+    with make(server, clock, provider, store=store) as ai:
+
+        def reject(_body):
+            assert ai.chat("peer").text == "hello"  # learns the token window while the first request is in flight
+            return error(503)
+
+        server.on(
+            "m", reject, ok(headers={"x-ratelimit-limit-tokens-day": "40", "x-ratelimit-remaining-tokens-day": "0"})
+        )
+        with pytest.raises(ExhaustedError) as caught:
+            ai.chat("first", max_tokens=4, max_attempts=1)
+        assert [a.status for a in caught.value.attempts] == [503]
+        with store.transaction() as tx:
+            assert quota_used(tx, tokens, provider.state_id, "m", clock.now, "UTC") == 40
+            assert quota_used(tx, requests, provider.state_id, "m", clock.now, "UTC") == 2
+            assert quota_used(tx, reserved_tokens, provider.state_id, "m", clock.now, "UTC") == 4
+
+
 @pytest.mark.parametrize("status", [200, 429])
 @pytest.mark.parametrize("interrupted", [False, True], ids=["item-error", "interrupt"])
 def test_pending_cleanup_error_does_not_hide_interrupt_or_resume_batch(server, tmp_path, status, interrupted):

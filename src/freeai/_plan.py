@@ -341,9 +341,8 @@ class Plan:
                 output_delta = _settlement(output_spent, cost.output_tokens, self._accepted)
                 limits = [lim for lim in router._limits(tx, provider, model.id) if (lim.per, lim.unit) not in covered]
                 # A pure refund cannot undo a charge in a window learned after reservation.
-                refund_keys = reservation.keys if not failure.reached and not self._accepted else None
-                token_keys = refund_keys if spent is None else None
-                output_keys = refund_keys if output_spent is None else None
+                token_keys = reservation.keys if spent is None else None
+                output_keys = reservation.keys if output_spent is None else None
                 quota_adjust(
                     tx, limits, sid, model.id, "tokens", delta, now, provider.reset_tz, charged_keys=token_keys
                 )
