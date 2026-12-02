@@ -213,9 +213,10 @@ def _rank(model: ModelInfo, patterns: Sequence[str], literals: dict[str, int] | 
         and type(key) is str
         and type(model.id) is str
         and type(model.provider) is str
+        and key.endswith(model.id)
     ):
         for index, fragment in enumerate(_DEFAULT_LITERALS):
-            if fragment in key or fragment in model.id:
+            if fragment in key:
                 return index
         return len(patterns)
     for index, matcher in enumerate(_compiled_globs(patterns)):
