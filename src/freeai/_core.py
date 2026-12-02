@@ -283,11 +283,11 @@ class Router:
         tx: State,
         provider_name: str,
         model_id: str,
-        snapshots: Iterable[RateSnapshot],
+        snapshots: list[RateSnapshot],
         sent_at: float | None = None,
     ) -> None:
-        """Apply ``snapshots`` into an open transaction. Caller must hold ``_lock``; no nested lock."""
-        self._observe.apply_tx(tx, provider_name, model_id, snapshots, sent_at)
+        """Apply the plan's private snapshot list to an open transaction under ``_lock``."""
+        self._observe.apply_tx(tx, provider_name, model_id, snapshots, sent_at, _owned=True)
 
     def status(self) -> dict[str, dict[str, float]]:
         """Remaining cooldown seconds per model key and per provider."""

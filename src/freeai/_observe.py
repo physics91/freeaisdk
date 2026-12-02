@@ -64,7 +64,7 @@ class Observe:
 
         ``sent_at`` is when the request the snapshots came back with was reserved (see
         :func:`~freeai.limits.quota_observe`); None for readings of a quota endpoint.
-        ``_owned`` skips copying the private list already collected by :meth:`observe_many`.
+        ``_owned`` skips copying a private list already collected by the caller.
         """
         if not _owned:
             snapshots = list(snapshots)
