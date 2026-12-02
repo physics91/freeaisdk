@@ -169,9 +169,11 @@ def parse_reset(value: str, wall: float) -> float | None:
 
 def _parse_duration(value: str) -> float | None:
     match = _DURATION.match(value)
-    if not value or not match or not any(match.groupdict().values()):
+    if not value or not match:
         return None
     parts = {k: float(v) for k, v in match.groupdict().items() if v}
+    if not parts:
+        return None
     return parts.get("h", 0) * 3600 + parts.get("m", 0) * 60 + parts.get("s", 0) + parts.get("ms", 0) / 1000
 
 
