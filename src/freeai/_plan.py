@@ -225,6 +225,16 @@ class Plan:
         self.router._release_slot(model, cooldown_claims=cooldown_claims)
         return True, reservation, probed
 
+    def _drop_pending_after_error(self, reservation: Reservation, original: BaseException) -> None:
+        if not reservation.keys:
+            return
+        try:
+            self.router._drop_pending(reservation)
+        except Exception as cleanup:
+            if isinstance(original, Exception):
+                raise  # A store failure must still stop a batch, even for a per-item FreeAIError.
+            _note_cleanup_error(original, "Clearing the pending reservation", cleanup)
+
     def _refused(
         self,
         tx: State,
@@ -330,9 +340,8 @@ class Plan:
                 if failure.kind is FailureKind.UNAVAILABLE and router.retry_budget is not None:
                     router.retry_budget.on_failure()
                     self._budget_spent = not router.retry_budget.allows_retry()
-        except BaseException:
-            if reservation.keys:
-                router._drop_pending(reservation)
+        except BaseException as exc:
+            self._drop_pending_after_error(reservation, exc)
             raise
         finally:
             router._release_probes(probed)
@@ -405,9 +414,8 @@ class Plan:
                     router.health.record(f"{model.provider}:{served_model}", True, latency)  # credit the real model
                 if router.retry_budget is not None:
                     router.retry_budget.on_success()
-        except BaseException:
-            if reservation.keys:
-                router._drop_pending(reservation)
+        except BaseException as exc:
+            self._drop_pending_after_error(reservation, exc)
             raise
         finally:
             router._release_probes(probed)

@@ -1592,3 +1592,36 @@ def test_clock_failure_releases_an_unsent_attempt(server, async_client, stream):
             assert result.text == "hello" and server.models_called == ["m"]
 
     asyncio.run(main())
+
+
+@pytest.mark.parametrize("status", [200, 429])
+@pytest.mark.parametrize("interrupted", [False, True], ids=["item-error", "interrupt"])
+def test_pending_cleanup_error_does_not_hide_interrupt_or_resume_batch(server, tmp_path, status, interrupted):
+    primary = KeyboardInterrupt() if interrupted else ExhaustedError("settlement stopped", [])
+    results = []
+    if status == 429:
+        server.on("m", error(429, "rate limited"))
+
+    def deny_delete(action, table, *_):
+        return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_DELETE and table == "freeai_state" else sqlite3.SQLITE_OK
+
+    with closing(SQLiteStore(tmp_path / "state.db")) as store:
+
+        def clock():
+            if server.calls:
+                store._conn().set_authorizer(deny_delete)
+                raise primary
+            return 1000.0
+
+        provider = make_provider(server, models=["m"], limits=[rpd(10)])
+        with (
+            FreeAI(provider, store=store, clock=clock) as ai,
+            pytest.raises(KeyboardInterrupt if interrupted else sqlite3.DatabaseError) as caught,
+        ):
+            ai.batch(["first", "second"], concurrency=1, max_wait=0, on_result=lambda i, _: results.append(i))
+    assert server.models_called == ["m"] and not results
+    if interrupted:
+        assert caught.value is primary
+        assert any("DatabaseError" in note for note in primary.__notes__)
+    else:
+        assert caught.value.__context__ is primary
