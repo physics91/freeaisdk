@@ -223,20 +223,17 @@ def test_proxy_lets_a_client_shorten_the_wait_but_not_extend_it(proxy, make_ai, 
         server.on(model, error(429, "busy", headers={"Retry-After": "120"}, provider_name="X"))
     messages = [{"role": "user", "content": "hi"}]
     url = proxy(make_ai(max_wait=0.0)).url  # this proxy never waits
-    reply = httpx.post(f"{url}/chat/completions", json={"messages": messages, "max_wait": 3600}, timeout=20)
-    assert reply.status_code == 429  # at once, although the client asked to wait an hour
-    reply = httpx.post(f"{url}/chat/completions", json={"messages": messages, "max_wait": "long"}, timeout=20)
-    assert (reply.status_code, reply.json()["error"]["code"]) == (400, "invalid_parameter")
-    for wait in ("1" + "0" * 400, "Infinity", "1e400", "-5"):  # however it is spelled, it is no longer than the proxy's
-        body = '{"messages": [{"role": "user", "content": "hi"}], "max_wait": ' + wait + "}"
-        reply = httpx.post(
-            f"{url}/chat/completions", content=body, headers={"Content-Type": "application/json"}, timeout=20
-        )
-        assert reply.status_code == 429, wait
-    reply = httpx.post(
-        f"{url}/chat/completions", json={"messages": messages, "max_wait": 3600, "stream": True}, timeout=20
-    )
-    assert reply.status_code == 429  # streaming requests are bounded the same way
+    with httpx.Client(base_url=url, timeout=20) as http:
+        reply = http.post("/chat/completions", json={"messages": messages, "max_wait": 3600})
+        assert reply.status_code == 429  # at once, although the client asked to wait an hour
+        reply = http.post("/chat/completions", json={"messages": messages, "max_wait": "long"})
+        assert (reply.status_code, reply.json()["error"]["code"]) == (400, "invalid_parameter")
+        for wait in ("1" + "0" * 400, "Infinity", "1e400", "-5"):
+            body = '{"messages": [{"role": "user", "content": "hi"}], "max_wait": ' + wait + "}"
+            reply = http.post("/chat/completions", content=body, headers={"Content-Type": "application/json"})
+            assert reply.status_code == 429, wait
+        reply = http.post("/chat/completions", json={"messages": messages, "max_wait": 3600, "stream": True})
+        assert reply.status_code == 429  # streaming requests are bounded the same way
     assert clock.sleeps == []
 
     patient = FakeServer()
