@@ -5,7 +5,6 @@ import json
 import logging
 import socket
 import threading
-import time
 
 import httpx
 import pytest
@@ -221,15 +220,13 @@ def test_proxy_maps_exhaustion_to_429_with_retry_after(proxy, server):
     assert [a["kind"] for a in body["x_freeai"]["attempts"]] == [FailureKind.RATE_LIMIT] * 4
 
 
-def test_proxy_lets_a_client_shorten_the_wait_but_not_extend_it(proxy, make_ai, server):
+def test_proxy_lets_a_client_shorten_the_wait_but_not_extend_it(proxy, make_ai, server, clock):
     for model in ALPHA_MODELS:
         server.on(model, error(429, "busy", headers={"Retry-After": "120"}, provider_name="X"))
     messages = [{"role": "user", "content": "hi"}]
     url = proxy(make_ai(max_wait=0.0)).url  # this proxy never waits
-    started = time.monotonic()
     reply = httpx.post(f"{url}/chat/completions", json={"messages": messages, "max_wait": 3600}, timeout=20)
     assert reply.status_code == 429  # at once, although the client asked to wait an hour
-    assert time.monotonic() - started < 5
     reply = httpx.post(f"{url}/chat/completions", json={"messages": messages, "max_wait": "long"}, timeout=20)
     assert (reply.status_code, reply.json()["error"]["code"]) == (400, "invalid_parameter")
     for wait in ("1" + "0" * 400, "Infinity", "1e400", "-5"):  # however it is spelled, it is no longer than the proxy's
@@ -242,15 +239,19 @@ def test_proxy_lets_a_client_shorten_the_wait_but_not_extend_it(proxy, make_ai, 
         f"{url}/chat/completions", json={"messages": messages, "max_wait": 3600, "stream": True}, timeout=20
     )
     assert reply.status_code == 429  # streaming requests are bounded the same way
+    assert clock.sleeps == []
 
     patient = FakeServer()
-    waiting = FreeAI(plain(patient, ["m1"]), max_wait=300.0)
-    patient.on("m1", error(429, "busy", headers={"Retry-After": "120"}))
-    url = proxy(waiting).url
-    started = time.monotonic()
-    reply = httpx.post(f"{url}/chat/completions", json={"messages": messages, "max_wait": 0}, timeout=20)
-    assert reply.status_code == 429  # the client did not want to wait the 120 s this proxy would have
-    assert time.monotonic() - started < 5
+    patient.on("m1", error(429, "busy", headers={"Retry-After": "120"}), ok("resumed"))
+    waiting = FreeAI(plain(patient, ["m1"]), max_wait=300.0, clock=clock, sleep=clock.sleep)
+    with httpx.Client(base_url=proxy(waiting).url, timeout=5) as http:
+        for budget in (0, 60):
+            reply = http.post("/chat/completions", json={"messages": messages, "max_wait": budget})
+            assert reply.status_code == 429 and reply.headers["retry-after"] == "120"
+            assert patient.models_called == ["m1"] and clock.sleeps == []
+        reply = http.post("/chat/completions", json={"messages": messages, "max_wait": 150})
+        assert reply.status_code == 200 and reply.json()["choices"][0]["message"]["content"] == "resumed"
+        assert patient.models_called == ["m1", "m1"] and clock.sleeps == [120.0]
 
 
 def test_proxy_request_validation(proxy, monkeypatch):
