@@ -199,6 +199,22 @@ def test_retry_budget_stops_failover_during_outages(clock):
     assert disabled._router.retry_budget is None
 
 
+@pytest.mark.parametrize(("successes", "ratio", "can_retry"), [(4, 0.25, False), (3, 0.5, True)])
+def test_successes_can_restore_the_retry_budget(clock, server, successes, ratio, can_retry):
+    server.on("bad", error(503, "overloaded"))
+    budget = RetryBudget(max_tokens=4, token_ratio=ratio, tokens=2)
+    with make(clock, plain(server, models=["bad", "good"]), retry_budget=budget) as ai:
+        for _ in range(successes):
+            ai.chat("hi", model="good")
+        # The 503 spends one token: exactly half remains in the first case, more in the second.
+        if can_retry:
+            assert ai.chat("hi", model=["bad", "good"]).requested_model == "good"
+        else:
+            with pytest.raises(ExhaustedError, match="retry budget"):
+                ai.chat("hi", model=["bad", "good"])
+    assert server.models_called == ["good"] * successes + ["bad"] + (["good"] if can_retry else [])
+
+
 def test_deadline_bounds_waiting_and_http_timeout(clock):
     timeouts = []
 
