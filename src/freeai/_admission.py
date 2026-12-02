@@ -170,20 +170,26 @@ class Admission:
                 if ready <= now and (self._slots_full(provider) or not self._probing.isdisjoint(probes)):
                     ready = now + _SLOT_POLL
                 if ready <= now:
-                    found = _Ready(model, provider, limits, cost, probes, probed)
+                    if tiers is not None:
+                        score = (
+                            _BILLING_RANK.get(provider.tier, 0),
+                            self._refill(tx, provider, model, limits, cost, now),
+                        )
+                        if best is not None and not (score < best_score):
+                            continue
+                        best_score, best_tier = score, tiers.get(model.key, -1)
+                    best = _Ready(model, provider, limits, cost, probes, probed)
                     if tiers is None:
-                        return found, now
-                    score = (_BILLING_RANK.get(provider.tier, 0), self._refill(tx, found, now))
-                    if best is None or score < best_score:
-                        best, best_score, best_tier = found, score, tiers.get(model.key, -1)
+                        return best, now
                     continue
             earliest = min(earliest, ready)
         return best, earliest
 
-    def _refill(self, tx: State, found: _Ready, now: float) -> float:
+    def _refill(
+        self, tx: State, provider: Provider, model: ModelInfo, limits: list[Limit], cost: Cost, now: float
+    ) -> float:
         """Seconds until the platform has given back what this request would use (see ``quota_refill``)."""
-        provider = found.provider
-        refill = quota_refill(tx, found.limits, provider.state_id, found.model.id, found.cost, now, provider.reset_tz)
+        refill = quota_refill(tx, limits, provider.state_id, model.id, cost, now, provider.reset_tz)
         if provider.uncounted is not None:
             refill = max(refill, horizon_seconds(provider.uncounted, now, provider.reset_tz))
         return refill
