@@ -33,14 +33,15 @@ def attempt_attributes(attempt: Attempt) -> dict[str, AttributeValue]:
         attributes["freeai.attempt.latency_s"] = attempt.latency
     if attempt.served_model:
         attributes["gen_ai.response.model"] = attempt.served_model
-    usage = attempt.usage if isinstance(attempt.usage, Mapping) else {}
-    for source, target in (
-        ("prompt_tokens", "gen_ai.usage.input_tokens"),
-        ("completion_tokens", "gen_ai.usage.output_tokens"),
-    ):
-        number = _usage_number(usage.get(source))
-        if number is not None:
-            attributes[target] = int(number)
+    if isinstance(attempt.usage, Mapping):
+        usage = attempt.usage
+        for source, target in (
+            ("prompt_tokens", "gen_ai.usage.input_tokens"),
+            ("completion_tokens", "gen_ai.usage.output_tokens"),
+        ):
+            number = _usage_number(usage.get(source))
+            if number is not None:
+                attributes[target] = int(number)
     if not attempt.ok:
         attributes["error.type"] = str(attempt.kind or "unknown")
         if attempt.scope is not None:
