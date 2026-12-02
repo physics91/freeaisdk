@@ -85,6 +85,10 @@ def _finish_stream_attempt(
     if not output.answered and output.finish_reason == "length":
         limit_failure = output_limit_failure(target)
         plan.failed(target, limit_failure, started, usage=output.usage)
+        try:  # noqa: SIM105 - do not allocate a context manager during memory pressure
+            output.release_text()
+        except MemoryError:
+            pass  # preserve the terminal output-limit error
         raise OutputLimitError(limit_failure.message, plan.attempts) from None
     # Match chat EMPTY: reasoning-only (or other non-answer) streams fail over too.
     if not output.answered and router.retry_on_empty:

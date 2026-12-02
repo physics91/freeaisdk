@@ -103,11 +103,22 @@ def test_stream_output_limit_raises_without_failover(make_ai, server):
 
 def test_stream_reasoning_only_length_raises_output_limit(make_ai, server):
     thinking = {"model": "x", "choices": [{"index": 0, "delta": {"reasoning": "..."}}]}
-    server.on(ALPHA, sse(thinking, delta(finish="length")))
+    server.on(ALPHA, sse(thinking, delta(" \t "), delta(finish="length")))
     server.on(BETA, sse(delta("ok")))
-    with pytest.raises(OutputLimitError, match="max_tokens"):
-        list(make_ai().stream("hi", max_tokens=16))
+    stream = make_ai().stream("hi", max_tokens=16)
+    assert next(stream).reasoning == "..."
+    whitespace = next(stream).text
+    assert whitespace == " \t " and next(stream).finish_reason == "length"
+    with pytest.raises(OutputLimitError, match="max_tokens") as failure:
+        next(stream)
     assert server.models_called == [ALPHA]
+    if hasattr(sys, "getrefcount"):
+        import gc
+
+        before = sys.getrefcount(whitespace)
+        del failure
+        gc.collect()
+        assert sys.getrefcount(whitespace) == before  # the stored error held no reference to the delivered text
 
 
 def test_error_event_before_output_fails_over(make_ai, server):
