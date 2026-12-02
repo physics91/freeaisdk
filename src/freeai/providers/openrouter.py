@@ -77,7 +77,7 @@ class OpenRouter(Provider):
         raw_architecture = item.get("architecture")
         architecture = raw_architecture if isinstance(raw_architecture, dict) else {}
         modalities = architecture.get("output_modalities")
-        if set(modalities if isinstance(modalities, list) and modalities else ["text"]) != {"text"}:
+        if isinstance(modalities, list) and modalities and set(modalities) != {"text"}:
             return None  # audio/image generators are not chat models
         expires = item.get("expiration_date")
         if isinstance(expires, str) and expires < today:
