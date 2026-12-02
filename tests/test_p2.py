@@ -164,6 +164,40 @@ def test_proxy_chat_models_and_stream(proxy, server):
         assert text == "stream"
 
 
+@pytest.mark.parametrize(("error", "close_fails"), [(BrokenPipeError, False), (ConnectionResetError, True)])
+def test_proxy_releases_stream_when_headers_cannot_be_sent(server, monkeypatch, error, close_fails):
+    server.on("m1", sse(delta("first")), ok("next"))
+    provider = Provider(
+        "p", "https://p.example", keyless=True, models=["m1"], max_concurrency=1, http_client=server.client()
+    )
+    with FreeAI(provider, max_wait=0) as ai, ProxyServer(ai, ("127.0.0.1", 0)) as proxy:
+        handler = object.__new__(server_module._Handler)
+        handler.server = proxy
+        failure = error("header write failed")
+
+        def fail_headers(status, headers):
+            assert headers["X-FreeAI-Model"] == "x"  # the first chunk has arrived
+            raise failure
+
+        if close_fails:
+            stream = ai.stream
+
+            def faulty_close(*args, **kwargs):
+                try:
+                    yield from stream(*args, **kwargs)
+                finally:
+                    raise ValueError("cleanup failed")
+
+            monkeypatch.setattr(ai, "stream", faulty_close)
+        monkeypatch.setattr(handler, "_start", fail_headers)
+        with pytest.raises(error) as caught:
+            handler._stream([{"role": "user", "content": "hi"}], None, {})
+        assert caught.value is failure  # retain the traceback while reusing the only slot
+        if close_fails:
+            assert any("ValueError" in note for note in failure.__notes__)
+        assert ai.chat("hi").text == "next"
+
+
 def test_proxy_stream_interrupted_omits_done(proxy, server):
     received = threading.Event()
     failing = {

@@ -160,7 +160,16 @@ class _Handler(BaseHTTPRequestHandler):
         headers = {"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "close"}
         if first is not None:
             headers |= {"X-FreeAI-Provider": first.provider, "X-FreeAI-Model": first.model}
-        self._start(200, headers)
+        try:
+            self._start(200, headers)
+        except (BrokenPipeError, ConnectionResetError) as exc:
+            # The first upstream chunk already holds a slot even if no headers reached the client.
+            try:
+                if hasattr(chunks, "close"):
+                    chunks.close()
+            except Exception as cleanup_error:
+                exc.add_note(f"Closing the upstream stream also failed: {type(cleanup_error).__name__}")
+            raise
         self.close_connection = True
         try:
             if first is not None:
