@@ -18,7 +18,7 @@ from freeai.aio import AsyncFreeAI
 from freeai.compat import AsyncOpenAI, OpenAI, parse_model
 from freeai.otel import attempt_attributes
 from freeai.server import MAX_BODY_BYTES, ProxyServer
-from freeai.types import Attempt, ChatResponse
+from freeai.types import Attempt
 
 from .conftest import ALPHA_MODELS, FakeServer, delta, error, ok, sse
 
@@ -509,37 +509,13 @@ def test_cli_stream_flushes_visible_text_as_it_arrives(server, monkeypatch):
     assert server.models_called == ["m1"]
 
 
-def test_cli_max_tokens_zero_is_forwarded(monkeypatch, capsys):
-    seen: dict = {}
-
-    class _FakeAI:
-        @classmethod
-        def from_env(cls, **kwargs):
-            return cls()
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc: object) -> None:
-            return None
-
-        def chat(self, prompt, **params):
-            seen.update(params)
-            return ChatResponse(
-                text="ok",
-                provider="p",
-                model="m",
-                requested_model="m",
-                message={"role": "assistant", "content": "ok"},
-                finish_reason="stop",
-                usage=None,
-                raw={},
-            )
-
-    monkeypatch.setattr("freeai.__main__.FreeAI", _FakeAI)
+def test_cli_max_tokens_zero_is_forwarded(server, monkeypatch, capsys):
+    monkeypatch.setattr(FreeAI, "from_env", lambda **kw: FreeAI(plain(server, ["m1"])))
     assert main(["chat", "hi", "--max-tokens", "0"]) == 0
-    assert seen.get("max_tokens") == 0
-    assert "ok" in capsys.readouterr().out
+    assert capsys.readouterr().out == "hello\n"
+    assert server.models_called == ["m1"]
+    value = server.calls[0]["max_tokens"]
+    assert type(value) is int and value == 0
 
 
 def test_attempt_attributes_follow_genai_conventions():
