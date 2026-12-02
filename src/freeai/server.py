@@ -67,6 +67,7 @@ class ProxyServer(ThreadingHTTPServer):
 class _Handler(BaseHTTPRequestHandler):
     server: ProxyServer
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True  # Don't hold a small body or first SSE event for the headers' ACK.
     _started = False
     server_version = "freeai"
     sys_version = ""
