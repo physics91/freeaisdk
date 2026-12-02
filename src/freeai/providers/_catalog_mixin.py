@@ -17,11 +17,20 @@ _STALE_CATALOG_RETRY = 60.0
 _CATALOG_ERRORS = (HTTPError, ValueError, KeyError, TypeError)
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _RetrySince:
+    """Time of a failed refresh; the adjusted stamp still applies if the caller changes its TTL."""
+
+    at: float
+    ttl: float
+    adjusted: float
+
+
 @dataclasses.dataclass(slots=True)
 class _CatalogFreshness:
     """An in-flight read can update only the timestamp it started with."""
 
-    at: float | None = None
+    at: float | _RetrySince | None = None
 
 
 class CatalogMixin:
@@ -152,6 +161,11 @@ class CatalogMixin:
         if refresh or self._catalog is None:
             return True
         stamp = freshness.at
+        if isinstance(stamp, _RetrySince):
+            now, ttl = time.monotonic(), self.catalog_ttl
+            if (type(ttl) is float or type(ttl) is int) and ttl == stamp.ttl:
+                return now - stamp.at > _STALE_CATALOG_RETRY
+            return now - stamp.adjusted > ttl
         return stamp is None or time.monotonic() - stamp > self.catalog_ttl
 
     def _set_catalog(self, freshness: _CatalogFreshness, catalog: list[ModelInfo]) -> tuple[ModelInfo, ...]:
@@ -166,7 +180,10 @@ class CatalogMixin:
         with self._catalog_lock:
             fallback = self._catalog
             if fallback is not None:
-                freshness.at = time.monotonic() - self.catalog_ttl + _STALE_CATALOG_RETRY
+                now, ttl = time.monotonic(), self.catalog_ttl
+                adjusted = now - ttl + _STALE_CATALOG_RETRY
+                # For large TTLs, backdating alone loses the retry interval to rounding or infinity.
+                freshness.at = _RetrySince(now, ttl, adjusted) if type(ttl) is float or type(ttl) is int else adjusted
                 return fallback
         raise FreeAIError(f"{self.name}: model discovery failed: {exc}") from exc
 

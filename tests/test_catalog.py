@@ -199,7 +199,8 @@ def test_late_sync_catalog_cannot_replace_newer_async_prices():
     assert server.models_called == []
 
 
-def test_stale_catalog_retries_after_failed_refresh_finishes(clock, monkeypatch):
+@pytest.mark.parametrize("ttl", [600.0, 1e30, float("inf")])
+def test_stale_catalog_retries_after_failed_refresh_finishes(clock, monkeypatch, ttl):
     monkeypatch.setattr(_catalog_mixin, "time", SimpleNamespace(monotonic=clock))
     start = clock.now
     reads = []
@@ -215,14 +216,16 @@ def test_stale_catalog_retries_after_failed_refresh_finishes(clock, monkeypatch)
         return httpx.Response(200, json={"data": [{"id": model}]})
 
     with httpx.Client(transport=httpx.MockTransport(catalog)) as http:
-        provider = Provider("p", "https://p.example", keyless=True, http_client=http, catalog_ttl=600)
+        provider = Provider("p", "https://p.example", keyless=True, http_client=http, catalog_ttl=ttl)
         with FreeAI(provider) as ai:
             assert keys(ai.models()) == ["p:old"]
             clock.now += 601
+            if ttl > 601:
+                provider.invalidate()
             assert keys(ai.models()) == ["p:old"]
-            clock.now += 59
+            clock.now += 60
             assert keys(ai.models()) == ["p:old"]
-            clock.now += 2
+            clock.now += 1
             assert keys(ai.models()) == ["p:new"]
     assert reads == [start, start + 601, start + 682]
 
