@@ -368,7 +368,7 @@ def test_sync_wait_forwards_wake_absorbed_after_timeout():
         assert not (t1.is_alive() or t2.is_alive())
 
 
-def test_async_wake_skips_dead_and_forwards_after_timeout_claim():
+def test_async_wake_skips_dead_and_forwards_after_timeout_claim(monkeypatch):
     from collections import deque
 
     from freeai.aio import _Waiter, _Wakeups
@@ -378,18 +378,25 @@ def test_async_wake_skips_dead_and_forwards_after_timeout_claim():
         group = frozenset({"m1"})
         dead = _Waiter()
         dead.alive = False
-        timed_out = _Waiter()
         peer = _Waiter()
-        wakeups._waiting[group] = deque([dead, timed_out, peer])
-        wakeups.wake()
-        assert timed_out.future.done() and not timed_out.alive
-        assert not peer.future.done()
-        # timed-out wait() finally after wake claimed the slot
-        claimed, timed_out_flag = True, True
-        timed_out.alive = False
-        if claimed and timed_out_flag and wakeups._waiting.get(group):
+        wakeups._waiting[group] = deque([dead])
+
+        async def timeout_after_claim(shielded, delay):
+            queue = wakeups._waiting[group]
+            head = queue[-1]  # enqueued by wait()
+            queue.append(peer)
+            shielded.cancel()  # timeout has cancelled the outer wait but not the head's own future
             wakeups.wake()
-        assert peer.future.done()
+            assert not dead.future.done()
+            assert not head.alive and head.future.result() is None
+            assert not peer.future.done()
+            raise TimeoutError
+
+        with monkeypatch.context() as m:
+            m.setattr(asyncio, "wait_for", timeout_after_claim)
+            await wakeups.wait(5, wakeups.mark(), group)
+        assert not peer.alive and peer.future.result() is None
+        assert group not in wakeups._waiting
 
     asyncio.run(main())
 
