@@ -30,6 +30,8 @@ def parse_model(model: str | Sequence[str] | None) -> str | tuple[str, ...] | No
     if model is None:
         return None
     if isinstance(model, str):
+        if type(model) is str and "," not in model:
+            return model.strip() or None
         parts = tuple(part.strip() for part in model.split(",") if part.strip())
         return parts[0] if len(parts) == 1 else (parts or None)
     return tuple(model)
