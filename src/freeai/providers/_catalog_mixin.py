@@ -15,6 +15,7 @@ from ..types import CatalogDrift, ModelInfo
 from ._catalog import _catalog_items
 
 _STALE_CATALOG_RETRY = 60.0
+_CATALOG_ERRORS = (HTTPError, ValueError, KeyError, TypeError)
 
 
 class CatalogMixin:
@@ -57,7 +58,7 @@ class CatalogMixin:
             if self._catalog_stale(now, refresh):
                 try:
                     catalog = self._discover()
-                except (HTTPError, ValueError, KeyError, TypeError) as exc:
+                except _CATALOG_ERRORS as exc:
                     with self._catalog_lock:
                         self._catalog_failed(exc, time.monotonic())
                         return self._catalog or ()
@@ -79,7 +80,7 @@ class CatalogMixin:
             if self._catalog_stale(now, refresh):
                 try:
                     catalog = await self._adiscover()
-                except (HTTPError, ValueError, KeyError, TypeError) as exc:
+                except _CATALOG_ERRORS as exc:
                     with self._catalog_lock:
                         self._catalog_failed(exc, time.monotonic())
                         return self._catalog or ()
@@ -112,7 +113,7 @@ class CatalogMixin:
             return None
         try:
             return self._drift(self._discover())
-        except (HTTPError, ValueError, KeyError, TypeError) as exc:
+        except _CATALOG_ERRORS as exc:
             return self._drift_unknown(exc)
 
     async def acatalog_drift(self) -> CatalogDrift | None:
@@ -120,7 +121,7 @@ class CatalogMixin:
             return None
         try:
             return self._drift(await self._adiscover())
-        except (HTTPError, ValueError, KeyError, TypeError) as exc:
+        except _CATALOG_ERRORS as exc:
             return self._drift_unknown(exc)
 
     def _drift(self, listed: list[ModelInfo]) -> CatalogDrift:
