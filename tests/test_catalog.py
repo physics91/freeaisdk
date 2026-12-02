@@ -94,6 +94,22 @@ def test_unreadable_context_length_does_not_hide_other_free_models():
         assert [(m.id, m.context_length) for m in ai.models()] == [("unknown:free", None), ("known:free", 123)]
 
 
+def test_catalog_preserves_integer_context_lengths_beyond_float_range():
+    length = 10**309 + 1
+    pricing = {"prompt": "0", "completion": "0"}
+    server = FakeServer(
+        {
+            "data": [
+                {"id": "small:free", "context_length": 4096, "pricing": pricing},
+                {"id": "large:free", "context_length": length, "pricing": pricing},
+            ]
+        }
+    )
+    with server.client() as http, FreeAI(OpenRouter(api_key="k", http_client=http)) as ai:
+        assert [m.id for m in ai.models(min_context=length)] == ["large:free"]
+        assert ai.models(min_context=length + 1) == []
+
+
 def test_capability_filters(make_ai):
     ai = make_ai()
     assert keys(ai.models(require=["tools"])) == ["openrouter:alpha/one:free", "openrouter:openrouter/free"]

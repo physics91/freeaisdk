@@ -99,7 +99,7 @@ def _catalog_model(
         provider=provider,
         id=str(item["id"]),
         name=item.get("name") if isinstance(item.get("name"), str) else None,
-        context_length=_as_int(context),
+        context_length=context if type(context) is int else _as_int(context),
         input_modalities=frozenset(inputs) if isinstance(inputs, list) and inputs else None,
         # Empty list means "not reported" (same as missing), not "supports nothing".
         supported_parameters=frozenset(parameters) if isinstance(parameters, list) and parameters else None,
