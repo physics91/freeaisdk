@@ -176,11 +176,18 @@ class OrderPolicy:
                 group = group[:]
             self._rng.shuffle(group)
         elif self.strategy == "round_robin" and group:
-            offset = turn % len(group)
+            size = len(group)
+            offset = turn % size
             if offset:
-                head = group[:offset]
-                del group[:offset]
-                group.extend(head)
+                # Rotate the private group by moving the shorter of its two parts.
+                if offset > size // 2:
+                    tail = group[offset:]
+                    del group[offset:]
+                    group[:0] = tail
+                else:
+                    head = group[:offset]
+                    del group[:offset]
+                    group.extend(head)
         elif self.strategy == "health":
             group = self._power_of_two(group)
         return group
