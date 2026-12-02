@@ -49,6 +49,9 @@ class SSEDecoder:
         return [] if self.done else self._dispatch()
 
     def _dispatch(self) -> list[Any]:
+        if not self._data:
+            self._event = ""
+            return []
         data, event = self._data, self._event
         self._data, self._event = [], ""
         items: list[Any] = []
