@@ -298,7 +298,9 @@ class _Handler(BaseHTTPRequestHandler):
         self._started = True
 
     def _event(self, payload: dict[str, Any]) -> None:
-        self.wfile.write(b"data: " + json.dumps(payload, default=str, separators=(",", ":")).encode() + b"\n\n")
+        self.wfile.write(
+            b"".join((b"data: ", json.dumps(payload, default=str, separators=(",", ":")).encode(), b"\n\n"))
+        )
         self.wfile.flush()
 
 
