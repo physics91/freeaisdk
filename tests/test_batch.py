@@ -385,22 +385,29 @@ def test_a_stop_between_the_check_and_the_wait_is_not_slept_out(clock):
     assert time.monotonic() - started < 5
 
 
-def test_async_batch_starts_nothing_when_its_prompts_cannot_be_read(clock):
+@pytest.mark.parametrize("eager", [False, True])
+def test_async_batch_starts_nothing_when_its_prompts_cannot_be_read(clock, eager):
     server = FakeServer()
+    failure = RuntimeError("no more prompts")
 
     def prompts():
         yield "a"
         yield "b"
-        raise RuntimeError("no more prompts")
+        raise failure
 
-    async def run() -> int:
+    async def run() -> None:
+        if eager:
+            asyncio.get_running_loop().set_task_factory(asyncio.eager_task_factory)
         async with AsyncFreeAI(provider(server), clock=clock) as ai:
-            with pytest.raises(RuntimeError, match="no more prompts"):
+            before = asyncio.all_tasks()
+            with pytest.raises(RuntimeError) as exc:
                 await ai.batch(prompts())
-            await asyncio.sleep(0.05)
-            return len(server.calls)
+            assert exc.value is failure
+            assert not server.calls and asyncio.all_tasks() == before
+            await asyncio.sleep(0)  # let callbacks already scheduled by the failed batch run
+            assert not server.calls and asyncio.all_tasks() == before
 
-    assert asyncio.run(run()) == 0
+    asyncio.run(run())
 
 
 def test_batch_applies_an_iterator_of_requirements_to_every_prompt(clock):
