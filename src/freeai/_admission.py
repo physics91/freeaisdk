@@ -167,7 +167,7 @@ class Admission:
                 probes = [model_key] if model_failures > 0 else []
                 if provider_probe is not None:
                     probes.append(provider_probe)
-                if ready <= now and (self._slots_full(provider) or self._probing.intersection(probes)):
+                if ready <= now and (self._slots_full(provider) or not self._probing.isdisjoint(probes)):
                     ready = now + _SLOT_POLL
                 if ready <= now:
                     found = _Ready(model, provider, limits, cost, probes, probed)
