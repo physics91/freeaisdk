@@ -6,6 +6,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing, closing, suppress
+from queue import Queue
 
 import httpx
 import pytest
@@ -126,56 +127,60 @@ def _used_up(body: dict) -> httpx.Response:
     return response
 
 
-def test_every_group_of_waiting_threads_wakes():
+def test_every_group_of_waiting_threads_wakes(monkeypatch):
     """A thread that can only use m1 waits longest; m2 frees up. The m2 waiter must not sleep on."""
     clock = FakeClock()
     at_server, headers_go, go_on = threading.Event(), threading.Event(), threading.Event()
+    registered: Queue[threading.Event] = Queue()
 
     def held(body: dict) -> httpx.Response:
         at_server.set()
         assert headers_go.wait(10)
         return _stream_reply()
 
-    server = FakeServer().on("m1", _used_up, ok(model="m1")).on("m2", held, ok(model="m2"))
-    results: dict[str, str] = {}
+    def on_second_post(body: dict) -> httpx.Response:
+        assert m1_event.is_set() and m2_event.is_set()  # before this request emits its own wake
+        return ok(model="m2")
 
-    def read(ai: FreeAI) -> None:
-        chunks = ai.stream("hi", model="m2")
-        next(chunks)
-        go_on.wait(10)  # held open: only its acceptance can wake anyone
-        results["reader"] = "".join(c.text for c in chunks)
+    server = FakeServer().on("m1", _used_up, ok(model="m1")).on("m2", held, on_second_post)
 
-    def call(ai: FreeAI, model: str) -> None:
-        results[model] = ai.chat("hi", model=model).text
+    def read(ai: FreeAI) -> str:
+        with closing(ai.stream("hi", model="m2")) as chunks:
+            text = next(chunks).text
+            assert go_on.wait(10)
+            return text + "".join(c.text for c in chunks)
 
     with FreeAI(_two_models(http_client=server.client()), clock=clock, max_wait=120) as ai:
         ai.chat("hi", model="m1")  # m1's minute is used up: about 52 s to wait
-        # Daemon threads, released in ``finally``: the fake clock does not move by itself, so a
-        # waiter left behind by a failed assertion would otherwise keep pytest from exiting.
-        reader = threading.Thread(target=read, args=(ai,), daemon=True)
-        first = threading.Thread(target=call, args=(ai, "m1"), daemon=True)  # the oldest waiter, for m1
-        second = threading.Thread(target=call, args=(ai, "m2"), daemon=True)  # waits for the reader's m2 quota
-        try:
-            reader.start()
-            assert at_server.wait(5)
-            first.start()
-            time.sleep(0.2)
-            second.start()
-            time.sleep(0.2)
-            started = time.monotonic()
-            headers_go.set()
-            second.join(5)
-            waited = time.monotonic() - started
-            assert "m2" in results and first.is_alive()  # m1 is still used up
-        finally:
-            headers_go.set()
-            go_on.set()
-            clock.now += 61
-            ai._router.changed()  # let the m1 waiter finish
-            first.join(5)
-            reader.join(5)
-    assert waited < 5
-    assert set(results) == {"m1", "m2", "reader"}
+        real_sleep = ai._wakeups._sleep
+
+        def wait_for_signal(event, delay, version):
+            registered.put(event)
+            assert real_sleep(event, min(delay, 5), version) and event.is_set()
+            return True
+
+        monkeypatch.setattr(ai._wakeups, "_sleep", wait_for_signal)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            reader = pool.submit(read, ai)
+            try:
+                assert at_server.wait(5)
+                first = pool.submit(ai.chat, "hi", model="m1")
+                m1_event = registered.get(timeout=5)
+                second = pool.submit(ai.chat, "hi", model="m2")
+                m2_event = registered.get(timeout=5)
+                with ai._wakeups._lock:
+                    for model, event in (("m1", m1_event), ("m2", m2_event)):
+                        (slot,) = ai._wakeups._waiting[frozenset({f"p:{model}"})]
+                        assert slot.event is event and not event.is_set()
+                headers_go.set()
+                assert second.result(timeout=5).text == "hello"
+                assert not first.done() and not reader.done()
+            finally:
+                headers_go.set()
+                go_on.set()
+                clock.now += 61
+                ai._router.changed()
+            assert first.result(timeout=5).text == "hello" and reader.result(timeout=5) == "hi"
 
 
 def test_every_group_of_waiting_tasks_wakes():
