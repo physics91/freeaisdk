@@ -324,17 +324,20 @@ def test_sync_wait_forwards_wake_absorbed_after_timeout():
     mark = wakeups.mark()
     in_sleep = threading.Event()
     release_sleep = threading.Event()
+    peer_waiting = threading.Event()
     peer_done = threading.Event()
-    calls = {"n": 0}
+    peer_wakes = []
     real_sleep = wakeups._sleep
 
     def gated_sleep(event: threading.Event, delay: float, version: int | None) -> bool:
-        calls["n"] += 1
-        if calls["n"] == 1:
+        if not in_sleep.is_set():
             in_sleep.set()
-            assert release_sleep.wait(2)
+            release_sleep.wait()
             return False  # timed out; wake may have claimed this slot meanwhile
-        return real_sleep(event, delay, version)
+        peer_waiting.set()  # wait() enqueued this peer before calling _sleep
+        woken = real_sleep(event, delay, version)
+        peer_wakes.append(woken)
+        return woken
 
     wakeups._sleep = gated_sleep  # type: ignore[method-assign]
 
@@ -346,16 +349,23 @@ def test_sync_wait_forwards_wake_absorbed_after_timeout():
         peer_done.set()
 
     t1 = threading.Thread(target=first)
-    t1.start()
-    assert in_sleep.wait(2)
     t2 = threading.Thread(target=second)
-    t2.start()
-    time.sleep(0.05)  # second enqueues behind first
-    wakeups.wake()  # claims the timed-out head
-    release_sleep.set()  # first finally forwards to peer
-    assert peer_done.wait(2), "absorbed wake must reach the next waiter"
-    t1.join(2)
-    t2.join(2)
+    t1.start()
+    try:
+        assert in_sleep.wait(2)
+        t2.start()
+        assert peer_waiting.wait(2)
+        wakeups.wake()  # claims the timed-out head
+        release_sleep.set()  # first finally forwards to peer
+        assert peer_done.wait(2), "absorbed wake must reach the next waiter"
+        assert peer_wakes == [True]
+    finally:
+        release_sleep.set()
+        wakeups.wake_all()
+        t1.join(2)
+        if t2.ident is not None:
+            t2.join(2)
+        assert not (t1.is_alive() or t2.is_alive())
 
 
 def test_async_wake_skips_dead_and_forwards_after_timeout_claim():
