@@ -48,7 +48,7 @@ class Observe:
             return
         with self._lock, self.store.transaction() as tx:
             for provider_name, model_id, snaps in batches:
-                self.apply_tx(tx, provider_name, model_id, snaps)
+                self.apply_tx(tx, provider_name, model_id, snaps, _owned=True)
 
     def apply_tx(
         self,
@@ -57,13 +57,17 @@ class Observe:
         model_id: str,
         snapshots: Iterable[RateSnapshot],
         sent_at: float | None = None,
+        *,
+        _owned: bool = False,
     ) -> None:
         """Apply ``snapshots`` into an open transaction. Caller must hold ``_lock``; no nested lock.
 
         ``sent_at`` is when the request the snapshots came back with was reserved (see
         :func:`~freeai.limits.quota_observe`); None for readings of a quota endpoint.
+        ``_owned`` skips copying the private list already collected by :meth:`observe_many`.
         """
-        snapshots = list(snapshots)
+        if not _owned:
+            snapshots = list(snapshots)
         if not snapshots:
             return
         provider = self._by_name[provider_name]
