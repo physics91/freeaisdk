@@ -1,13 +1,15 @@
+import asyncio
 import json
 import sys
+from functools import partial
 
 import httpx
 import pytest
 
-from freeai import FailureKind, OutputLimitError, StreamInterrupted
+from freeai import AsyncFreeAI, FailureKind, FreeAI, OpenRouter, OutputLimitError, StreamInterrupted
 from freeai._http import Headers
 from freeai._plan import Plan
-from freeai._sse import is_event_stream
+from freeai._sse import EventReader, is_event_stream
 
 from .conftest import completion, delta, error, ok, sse
 
@@ -49,6 +51,46 @@ def test_stream_yields_text(make_ai, server):
     assert "".join(c.text for c in chunks) == "Hello"
     assert chunks[-1].finish_reason == "stop"
     assert server.calls[0]["stream"] is True
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("override", [False, True])
+def test_stream_first_token_override_fails_over_despite_heartbeats(asynchronous, override, server, clock, monkeypatch):
+    class DelayedAnswer(httpx.SyncByteStream, httpx.AsyncByteStream):
+        def __iter__(self):
+            clock.now += 3
+            yield b": heartbeat\n\n"
+            clock.now += 3
+            yield sse(delta("late")).content  # another heartbeat, then a valid answer
+
+        async def __aiter__(self):
+            for block in self:
+                yield block
+
+    server.on(ALPHA, httpx.Response(200, stream=DelayedAnswer(), headers={"content-type": "text/event-stream"}))
+    server.on(BETA, sse(delta("on time")))
+    monkeypatch.setattr("freeai.providers._request_mixin.EventReader", partial(EventReader, clock=clock))
+    attempts = []
+    options = {"first_token_timeout": 60, "on_attempt": attempts.append, "strategy": "priority"}
+    call = {"first_token_timeout": 5} if override else {}
+
+    async def collect():
+        async with server.aclient() as http:
+            p = OpenRouter(api_key="k", models=[ALPHA, BETA], async_http_client=http)
+            async with AsyncFreeAI(p, **options) as ai:
+                return [chunk.text async for chunk in ai.stream("hi", **call)]
+
+    if asynchronous:
+        texts = asyncio.run(collect())
+    else:
+        with server.client() as http:
+            p = OpenRouter(api_key="k", models=[ALPHA, BETA], http_client=http)
+            with FreeAI(p, **options) as ai:
+                texts = [chunk.text for chunk in ai.stream("hi", **call)]
+    assert texts == (["on time"] if override else ["late"])
+    assert server.models_called == ([ALPHA, BETA] if override else [ALPHA])
+    if override:
+        assert attempts[0].kind is FailureKind.UNAVAILABLE and "no streamed output within 5s" in attempts[0].message
 
 
 def test_stream_output_limit_raises_without_failover(make_ai, server):
