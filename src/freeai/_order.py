@@ -81,6 +81,7 @@ class OrderPolicy:
                     if rank < len(request.models):
                         pool.append(m)
                         ranks[m.key] = rank
+            del literals  # matching ranks no longer need the full name index
         else:
             pool = [
                 m
