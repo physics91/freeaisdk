@@ -845,6 +845,22 @@ def test_sqlite_flush_stores_compact_json(tmp_path):
         store.close()
 
 
+def test_sqlite_key_order_is_stable_after_a_value_update(tmp_path):
+    path = tmp_path / "state.db"
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("PRAGMA encoding='UTF-16le'")
+        conn.execute("CREATE TABLE existing (id INTEGER)")  # persist the encoding before opening the store
+    with closing(SQLiteStore(path)) as store:
+        with store.transaction() as tx:
+            tx["\u0100"] = 1
+            tx["A"] = 2
+        with store.transaction() as tx:
+            # UTF-16LE byte order puts U+0100 before A; both views use Python string order.
+            assert list(tx) == ["A", "\u0100"]
+            tx["A"] = 3
+            assert list(tx) == ["A", "\u0100"]
+
+
 def test_sqlite_literal_prefix_reads_include_transaction_changes(tmp_path):
     store = SQLiteStore(tmp_path / "prefix.db")
     try:
