@@ -27,6 +27,7 @@ from .errors import (
     FailureKind,
     ProviderFailure,
     Scope,
+    _note_cleanup_error,
 )
 from .limits import Cost, RateSnapshot, State, pending_drop, quota_adjust, quota_started, quota_used
 from .providers import Provider
@@ -131,6 +132,17 @@ class Plan:
         logger.info("all candidates busy; waiting %.2fs", delay)
         self._waiting_since = now
         return Wait(delay, frozenset(m.key for m in remaining))
+
+    def start_attempt(self, model: ModelInfo) -> tuple[Provider, float]:
+        """Get the provider and start time, returning the reservation if setup fails before I/O."""
+        try:
+            return self.router.provider(model), self.router.clock()
+        except BaseException as exc:
+            try:
+                self.release(model)
+            except Exception as cleanup:
+                _note_cleanup_error(exc, "Releasing the unsent attempt", cleanup)
+            raise
 
     def time_left(self) -> float | None:
         """Seconds until the deadline, used as the per-attempt HTTP timeout."""

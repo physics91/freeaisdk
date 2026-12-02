@@ -170,8 +170,7 @@ class AsyncFreeAI(_ClientBase):
                 await self._pause(step, mark)
                 continue
             target = step
-            provider = router.provider(target)
-            started = router.clock()
+            provider, started = plan.start_attempt(target)
             completion = None
             try:
                 completion = await provider.acomplete(
@@ -395,8 +394,7 @@ class AsyncFreeAI(_ClientBase):
                 await self._pause(step, mark)
                 continue
             target = step
-            provider = router.provider(target)
-            started = router.clock()
+            provider, started = plan.start_attempt(target)
             output = _StreamOutput(target)
             try:
                 events = provider.astream(

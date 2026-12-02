@@ -557,8 +557,7 @@ class FreeAI(_ClientBase):
                 self._pause(step, mark)
                 continue
             target = step
-            provider = router.provider(target)
-            started = router.clock()
+            provider, started = plan.start_attempt(target)
             completion = None
             try:
                 completion = provider.complete(target.id, router.payload_for(target, request), timeout=plan.time_left())
@@ -705,8 +704,7 @@ class FreeAI(_ClientBase):
                 self._pause(step, mark)
                 continue
             target = step
-            provider = router.provider(target)
-            started = router.clock()
+            provider, started = plan.start_attempt(target)
             output = _StreamOutput(target)
             try:
                 events = provider.stream(

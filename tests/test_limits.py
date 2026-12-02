@@ -6,7 +6,7 @@ import json
 import math
 import sqlite3
 import traceback
-from contextlib import closing, contextmanager
+from contextlib import AsyncExitStack, closing, contextmanager
 
 import httpx
 import pytest
@@ -1542,3 +1542,53 @@ def test_a_commit_that_fails_leaves_no_slot_or_probe_taken(clock, server, tmp_pa
         with peer.transaction() as tx:
             assert set(tx) == {limit.key(p.state_id, "m1")}
             assert quota_used(tx, limit, p.state_id, "m1", clock.now, p.reset_tz) == 1
+
+
+@pytest.mark.parametrize("async_client", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("stream", [False, True], ids=["chat", "stream"])
+def test_clock_failure_releases_an_unsent_attempt(server, async_client, stream):
+    failure = RuntimeError("clock interrupted at attempt start")
+    store = MemoryStore()
+    limit = rpd(1)
+
+    async def main():
+        fail_once = True
+
+        def clock():
+            nonlocal fail_once
+            if fail_once and ai._router._inflight.get("p"):
+                fail_once = False
+                raise failure
+            return 1000.0
+
+        async with AsyncExitStack() as stack:
+            provider = Provider(
+                "p",
+                "https://p.example",
+                keyless=True,
+                models=["m"],
+                limits=[limit],
+                max_concurrency=1,
+                http_client=stack.enter_context(server.client()),
+                async_http_client=await stack.enter_async_context(server.aclient()),
+            )
+            options = {"clock": clock, "store": store, "max_wait": 0}
+            ai = (
+                await stack.enter_async_context(AsyncFreeAI(provider, **options))
+                if async_client
+                else stack.enter_context(FreeAI(provider, **options))
+            )
+            with pytest.raises(RuntimeError) as caught:
+                first = ai.stream("first") if stream else ai.chat("first")
+                if async_client:
+                    await (anext(first) if stream else first)
+                elif stream:
+                    next(first)
+            assert caught.value is failure and not server.calls
+            with store.transaction() as tx:
+                assert not any(k.startswith("p:") for k in tx)
+                assert quota_used(tx, limit, provider.state_id, "m", 1000, "UTC") == 0
+            result = await ai.chat("next") if async_client else ai.chat("next")
+            assert result.text == "hello" and server.models_called == ["m"]
+
+    asyncio.run(main())
