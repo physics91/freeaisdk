@@ -123,6 +123,7 @@ def test_retaining_batch_error_does_not_retain_successful_inputs_or_responses(cl
     p = provider(FakeServer().on("m1", echo))
 
     def mark_response(_index, result):
+        assert all(ref() is not None for ref in refs)  # custom prompts survive through the last callback
         if not isinstance(result, ExhaustedError):
             marker = Prompt(result.text)
             result.raw["marker"] = marker

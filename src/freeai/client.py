@@ -402,6 +402,8 @@ class FreeAI(_ClientBase):
                 result = self._chat(request, max_attempts, deadline, max_wait, stop)
             except FreeAIError as exc:
                 result = exc
+            if type(items[index]) is str:
+                items[index] = ""  # release completed input text without finalizing caller-defined objects
             results[index] = result
             if on_result is not None and not stop.is_set():
                 on_result(index, result)

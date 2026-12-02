@@ -249,6 +249,8 @@ class AsyncFreeAI(_ClientBase):
                 )
             except FreeAIError as exc:
                 result = exc
+            if type(items[index]) is str:
+                items[index] = ""  # release completed input text without finalizing caller-defined objects
             results[index] = result
             if on_result is not None:
                 on_result(index, result)
