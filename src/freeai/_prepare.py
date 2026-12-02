@@ -98,9 +98,10 @@ class PreparePolicy:
             raise TypeError(f"unsupported keyword(s) {sorted(reserved)}: use model=[...] or stream()")
         chat_messages = _normalize_messages(messages, system)
         payload = {**params, "messages": chat_messages}
-        _coerce_numeric_params(payload)
-        # Only choices[0] is read; extra choices burn quota and some providers reject n != 1.
-        payload.pop("n", None)
+        if len(payload) > 1:  # more than just messages
+            _coerce_numeric_params(payload)
+            # Only choices[0] is read; extra choices burn quota and some providers reject n != 1.
+            payload.pop("n", None)
         parameters = set(require)
         for name in _CAPABILITY_PARAMS:
             if name in payload and _param_active(payload[name]):
