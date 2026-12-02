@@ -253,37 +253,46 @@ def test_async_batch_callback_failure_drains_active_requests_without_starting_mo
 
 
 def test_cancelling_an_async_batch_releases_requests_in_flight_and_waiting(clock):
-    calls: list[str] = []
+    async def run() -> None:
+        in_flight, waiting = asyncio.Event(), asyncio.Event()
+        calls: list[str] = []
+        exited: list[str] = []
 
-    async def stuck(request: httpx.Request) -> httpx.Response:
-        calls.append(request.url.path)
-        await asyncio.Event().wait()  # never answers
-        raise AssertionError("unreachable")
+        class Watching(AsyncFreeAI):
+            async def _pause(self, step, mark):
+                waiting.set()
+                await super()._pause(step, mark)
 
-    async def run() -> tuple[int, tuple[list[str], int], int]:
-        slow = Provider(
-            "p",
-            "https://p.example/v1",
-            api_key="k",
-            models=["m1"],
-            limits=[rpm(2)],
-            async_http_client=httpx.AsyncClient(transport=httpx.MockTransport(stuck)),
-        )
-        async with AsyncFreeAI(slow, clock=clock) as ai:  # real sleeps: the third request waits for quota
-            task = asyncio.create_task(ai.batch(["a", "b", "c"], concurrency=3))
-            for _ in range(200):
-                if len(calls) == 2:
-                    break
-                await asyncio.sleep(0.01)
-            held = leftovers(ai)[1]
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            return held, leftovers(ai), len(calls)
+        async def stuck(request: httpx.Request) -> httpx.Response:
+            prompt = json.loads(request.content)["messages"][-1]["content"]
+            calls.append(prompt)
+            if len(calls) == 2:
+                in_flight.set()
+            try:
+                await asyncio.Future()  # never answers
+            finally:
+                exited.append(prompt)
+            raise AssertionError("unreachable")
 
-    held, left, sent = asyncio.run(run())
-    assert (held, sent) == (2, 2)  # two were at the platform, the third was waiting for the minute
-    assert left == ([], 0)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(stuck)) as client:
+            slow = Provider(
+                "p", "https://p.example/v1", api_key="k", models=["m1"], limits=[rpm(2)], async_http_client=client
+            )
+            async with Watching(slow, clock=clock) as ai:
+                async with asyncio.TaskGroup() as tasks:
+                    task = tasks.create_task(ai.batch(["a", "b", "c"], concurrency=3))
+                    await in_flight.wait()
+                    await waiting.wait()
+                    (slot,) = ai._wakeups._waiting[frozenset({"p:m1"})]
+                    assert not slot.future.done()
+                    sent = calls.copy()
+                    assert len(set(sent)) == 2 and leftovers(ai)[1] == 2
+                    task.cancel()
+                assert task.cancelled()
+                assert calls == sent and sorted(exited) == sorted(sent)
+                assert not ai._wakeups._waiting and leftovers(ai) == ([], 0)
+
+    asyncio.run(asyncio.wait_for(run(), 5))
 
 
 def test_cancelled_requests_give_their_quota_back(clock):
