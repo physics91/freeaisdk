@@ -248,6 +248,7 @@ class AsyncFreeAI(_ClientBase):
                 on_result(index, result)
 
         pending: set[asyncio.Task[None]] = set()
+        last_attempted = -1
         try:
             for index in range(len(items)):
                 if len(pending) >= concurrency:
@@ -255,6 +256,7 @@ class AsyncFreeAI(_ClientBase):
                     for task in done:
                         task.result()
                     pending.difference_update(done)
+                last_attempted = index  # a task factory can start the worker and then raise
                 task = asyncio.create_task(answer(index))
                 pending.add(task)
                 if task.done():  # an eager task factory may already have run the callback
@@ -264,6 +266,12 @@ class AsyncFreeAI(_ClientBase):
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
+            try:
+                first_unattempted = last_attempted + 1
+                if first_unattempted < len(items) and all(type(item) is str for item in items):
+                    del items[first_unattempted:]  # do not retain unsent text in the traceback
+            except MemoryError:
+                pass  # even deleting a list slice can need temporary storage
             raise
         items.clear()  # a returned error's traceback can keep the worker's input list alive
         try:

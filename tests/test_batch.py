@@ -303,6 +303,38 @@ def test_async_batch_callback_failure_drains_active_requests_without_starting_mo
     asyncio.run(run())
 
 
+def test_async_batch_keeps_input_for_a_task_started_by_a_failing_factory(server):
+    async def run():
+        loop = asyncio.get_running_loop()
+        original_factory = loop.get_task_factory()
+        release = asyncio.Event()
+        started = []
+        results = []
+        failure = RuntimeError("factory failed after scheduling")
+
+        def factory(loop, coro, **kwargs):
+            async def worker():
+                await release.wait()
+                await coro
+
+            started.append(asyncio.Task(worker(), loop=loop, **kwargs))
+            raise failure
+
+        async with AsyncFreeAI(provider(server.on("m1", echo))) as ai:
+            try:
+                loop.set_task_factory(factory)
+                with pytest.raises(RuntimeError) as caught:
+                    await ai.batch(["first", "queued"], on_result=lambda i, r: results.append((i, r.text)))
+            finally:
+                loop.set_task_factory(original_factory)
+                release.set()
+                await asyncio.gather(*started)
+        assert caught.value is failure and results == [(0, "FIRST")]
+        assert server.models_called == ["m1"]
+
+    asyncio.run(run())
+
+
 def test_cancelling_an_async_batch_releases_requests_in_flight_and_waiting(clock):
     async def run() -> None:
         in_flight, waiting = asyncio.Event(), asyncio.Event()
