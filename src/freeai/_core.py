@@ -17,7 +17,7 @@ from typing import Any, Literal, TypedDict
 from ._admission import Admission
 from ._messages import Messages, empty_stream, output_limit_failure, stream_chunk_answered, to_chunk, to_response
 from ._observe import Observe
-from ._order import OrderPolicy
+from ._order import DEFAULT_EXCLUDE, OrderPolicy
 from ._order import _rank as _rank  # re-export for ``from freeai._core import _rank``
 from ._plan import Plan
 from ._prepare import ALIASES, PreparePolicy
@@ -58,17 +58,6 @@ __all__ = [
 
 ResponseCheck = Callable[[ChatResponse], bool | str | None]
 
-# Model families that are listed by providers but cannot hold a conversation.
-DEFAULT_EXCLUDE: tuple[str, ...] = (
-    "*content-safety*",
-    "*guard*",
-    "*whisper*",
-    "*tts*",
-    "*orpheus*",  # Groq TTS ids (canopylabs/orpheus-*) omit "tts"
-    "*embed*",
-    "*bge*",  # BAAI embedding ids (e.g. OVH bge-m3) omit "embed"
-    "*stable-diffusion*",  # image generators listed beside chat models
-)
 STRATEGIES: tuple[str, ...] = ("priority", "round_robin", "random", "health", "quota")
 
 

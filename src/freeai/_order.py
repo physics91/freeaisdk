@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import re
 import threading
 from collections.abc import Mapping, Sequence
 from typing import Protocol
@@ -11,6 +12,23 @@ from .health import HealthStats
 from .limits import _compiled_globs
 from .providers import Provider
 from .types import ModelInfo, Requirements
+
+# Model families that are listed by providers but cannot hold a conversation.
+DEFAULT_EXCLUDE: tuple[str, ...] = (
+    "*content-safety*",
+    "*guard*",
+    "*whisper*",
+    "*tts*",
+    "*orpheus*",  # Groq TTS ids (canopylabs/orpheus-*) omit "tts"
+    "*embed*",
+    "*bge*",  # BAAI embedding ids (e.g. OVH bge-m3) omit "embed"
+    "*stable-diffusion*",  # image generators listed beside chat models
+)
+# Only these exact *literal* globs can use substring matching in routing and audits.
+_DEFAULT_GLOBS = DEFAULT_EXCLUDE
+_DEFAULT_LITERALS = (
+    tuple(p[1:-1] for p in _DEFAULT_GLOBS) if all(re.fullmatch(r"\*[a-z0-9-]+\*", p) for p in _DEFAULT_GLOBS) else ()
+)
 
 
 class _OrderRequest(Protocol):
@@ -188,6 +206,18 @@ def _rank(model: ModelInfo, patterns: Sequence[str], literals: dict[str, int] | 
     if literals is not None and type(model) is ModelInfo and type(model.id) is str and type(model.provider) is str:
         missing = len(patterns)
         return min(literals.get(key, missing), literals.get(model.id, missing))
+    if (
+        patterns is _DEFAULT_GLOBS
+        and _DEFAULT_LITERALS
+        and type(model) is ModelInfo
+        and type(key) is str
+        and type(model.id) is str
+        and type(model.provider) is str
+    ):
+        for index, fragment in enumerate(_DEFAULT_LITERALS):
+            if fragment in key or fragment in model.id:
+                return index
+        return len(patterns)
     for index, matcher in enumerate(_compiled_globs(patterns)):
         if matcher.match(key) is not None or matcher.match(model.id) is not None:
             return index

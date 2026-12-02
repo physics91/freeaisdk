@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import os
-import re
 import threading
 import time
 from collections import deque
@@ -28,6 +27,7 @@ from ._core import (
 )
 from ._http import logger
 from ._messages import _StreamOutput
+from ._order import _DEFAULT_GLOBS, _DEFAULT_LITERALS
 from .errors import ExhaustedError, FailureKind, FreeAIError, OutputLimitError, ProviderFailure, StreamInterrupted
 from .limits import Cost
 from .providers import Completion, OpenRouter, Provider, Tier, build_from_env
@@ -36,14 +36,6 @@ from .types import CatalogDrift, ChatResponse, ModelInfo, Requirements, StreamCh
 __all__ = ["DEFAULT_EXCLUDE", "FreeAI", "chat", "stream"]
 
 _NO_COST = Cost(0.0, 0.0)  # listing models reserves nothing
-
-# Only the shipped *literal* globs can use substring matching when filtering an audit.
-_AUDIT_DEFAULT_GLOBS = DEFAULT_EXCLUDE
-_AUDIT_LITERALS = (
-    tuple(p[1:-1] for p in _AUDIT_DEFAULT_GLOBS)
-    if all(re.fullmatch(r"\*[a-z0-9-]+\*", p) for p in _AUDIT_DEFAULT_GLOBS)
-    else ()
-)
 
 # How often requests waiting for quota look for changes other processes made to a shared store.
 _POLL_SECONDS = 0.25
@@ -313,8 +305,8 @@ class _ClientBase:
         exclude = self._router.exclude
         unfiltered = type(drift) is CatalogDrift and type(exclude) is tuple and not exclude
         use_literals = (
-            exclude is _AUDIT_DEFAULT_GLOBS
-            and bool(_AUDIT_LITERALS)
+            exclude is _DEFAULT_GLOBS
+            and bool(_DEFAULT_LITERALS)
             and type(drift) is CatalogDrift
             and type(drift.provider) is str
         )
@@ -324,7 +316,7 @@ class _ClientBase:
                 return True
             if use_literals and type(model_id) is str and model_id.isascii():
                 key = f"{drift.provider}:{model_id.lower()}"
-                return not any(literal in key for literal in _AUDIT_LITERALS)
+                return not any(literal in key for literal in _DEFAULT_LITERALS)
             # Catalogs spell ids freely ("Qwen3Guard-Gen-8B", "Qwen3-Embedding-8B"): also match in lower case.
             spellings = {model_id, model_id.lower()}
             return all(_rank(ModelInfo(drift.provider, s), exclude) == len(exclude) for s in spellings)
