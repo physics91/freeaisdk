@@ -7,7 +7,7 @@ import os
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Generator, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from contextlib import closing
 from dataclasses import replace
@@ -45,6 +45,22 @@ def _discovery_pool(jobs: int) -> ThreadPoolExecutor:
     """Bound the threads used for parallel catalog and quota reads."""
     workers = min(jobs, 32, (os.cpu_count() or 1) + 4)
     return ThreadPoolExecutor(max_workers=workers)
+
+
+def _close_after_failure(providers: Iterator[Provider], first: Exception) -> None:
+    """Close remaining providers without replacing the original close error."""
+    while True:
+        try:
+            provider = next(providers)
+        except Exception:
+            return  # exhausted or unable to read another provider
+        try:
+            provider.close()
+        except Exception as extra:
+            try:
+                BaseException.add_note(first, f"Closing another provider also failed: {type(extra).__name__}")
+            except Exception:
+                continue  # a custom exception may not accept notes; keep closing providers
 
 
 def _finish_stream_attempt(
@@ -569,8 +585,17 @@ class FreeAI(_ClientBase):
         return [self._chat_models_only(drift) for drift in drifts if drift is not None]
 
     def close(self) -> None:
-        for provider in self.providers:
-            provider.close()
+        providers = iter(self.providers)
+        while True:
+            try:
+                provider = next(providers)
+            except StopIteration:
+                return
+            try:
+                provider.close()
+            except Exception as first:
+                _close_after_failure(providers, first)
+                raise
 
     def __enter__(self) -> Self:
         return self

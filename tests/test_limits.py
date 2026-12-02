@@ -1112,6 +1112,51 @@ def test_provider_aclose_handles_async_failure(server, monkeypatch, error, borro
         asyncio.run(ahttp.aclose())
 
 
+def test_client_close_continues_after_provider_failures(monkeypatch):
+    first, second, last = [Provider(name, "https://p.example", keyless=True) for name in ("a", "b", "c")]
+    failure = OSError("first failure")
+
+    def fail_first():
+        raise failure
+
+    def fail_second():
+        raise ValueError("private transport details")
+
+    monkeypatch.setattr(first, "close", fail_first)
+    monkeypatch.setattr(second, "close", fail_second)
+    with closing(last._client()) as http:
+        with pytest.raises(OSError) as caught:
+            FreeAI([first, second, last]).close()
+        assert http.is_closed and caught.value is failure
+        assert any("ValueError" in note for note in failure.__notes__)
+        assert all("private transport details" not in note for note in failure.__notes__)
+
+
+@pytest.mark.parametrize("close_fails", [False, True])
+def test_client_close_does_not_resume_a_failed_provider_iterator(monkeypatch, close_fails):
+    p = Provider("p", "https://p.example", keyless=True)
+    ai = FreeAI(p)
+    close_error, read_error = OSError("close"), LookupError("read")
+    visits = []
+
+    def read(index):
+        visits.append(index)
+        if index == 1:
+            raise read_error
+        return p
+
+    def close():
+        if close_fails:
+            raise close_error
+
+    monkeypatch.setattr(FreeAI, "providers", property(lambda self: map(read, range(3))))
+    monkeypatch.setattr(p, "close", close)
+    expected = close_error if close_fails else read_error
+    with pytest.raises(type(expected)) as caught:
+        ai.close()
+    assert caught.value is expected and visits == [0, 1]
+
+
 def test_sqlite_corrupt_json_row_raises_keyerror_and_is_deleted(tmp_path):
     import sqlite3
 
