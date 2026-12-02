@@ -177,7 +177,7 @@ def _normalize_messages(messages: Messages, system: str | None) -> list[Message]
     else:
         result = []
         for index, message in enumerate(messages):
-            if not isinstance(message, Mapping):
+            if type(message) is not dict and not isinstance(message, Mapping):
                 raise TypeError(f"messages[{index}] must be a mapping, got {type(message).__name__}")
             result.append(dict(message))
     if system is not None:
