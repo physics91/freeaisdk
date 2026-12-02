@@ -45,6 +45,7 @@ class OrderPolicy:
 
     __slots__ = (
         "_by_name",
+        "_copy_for_shuffle",
         "_lock",
         "_rng",
         "allow_training",
@@ -66,6 +67,7 @@ class OrderPolicy:
         by_name: Mapping[str, Provider],
         health: HealthStats,
         rng: random.Random,
+        copy_for_shuffle: bool,
         lock: threading.Lock,
     ) -> None:
         self.providers = providers
@@ -76,6 +78,7 @@ class OrderPolicy:
         self._by_name = by_name
         self.health = health
         self._rng = rng
+        self._copy_for_shuffle = copy_for_shuffle
         self._lock = lock
 
     def order(self, request: _OrderRequest, pools: Mapping[str, Sequence[ModelInfo]], *, turn: int) -> list[ModelInfo]:
@@ -169,7 +172,8 @@ class OrderPolicy:
 
     def _arrange(self, group: list[ModelInfo], turn: int) -> list[ModelInfo]:
         if self.strategy == "random":
-            group = group[:]
+            if self._copy_for_shuffle:  # a caller's shuffle may remove models rather than permute them
+                group = group[:]
             self._rng.shuffle(group)
         elif self.strategy == "round_robin" and group:
             offset = turn % len(group)

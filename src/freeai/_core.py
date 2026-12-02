@@ -163,6 +163,7 @@ class Router:
             by_name=self._by_name,
             health=self.health,
             rng=self._rng,
+            copy_for_shuffle=rng is not None,
             lock=self._lock,
         )
         self._prepare = PreparePolicy(

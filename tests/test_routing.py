@@ -2,6 +2,7 @@
 
 import gc
 import random
+import weakref
 from contextlib import closing
 
 import httpx
@@ -102,6 +103,35 @@ def test_reject_response_exception_keeps_request_quota(clock):
     with pytest.raises(ExhaustedError) as again:
         ai.chat("hi")
     assert again.value.next_available_in == pytest.approx(61.0)
+
+
+def test_custom_shuffle_keeps_input_models_alive_across_groups(server, monkeypatch):
+    class Tracked(ModelInfo):
+        pass
+
+    class Snapshot(tuple):
+        def __iter__(self):
+            return (Tracked(m.provider, m.id) for m in super().__iter__())
+
+    provider = plain(server, models=["a", "b"])
+    snapshot = Snapshot(provider.models_snapshot())
+    monkeypatch.setattr(provider, "models_snapshot", lambda: snapshot)
+    first = None
+
+    def shuffle(group):
+        nonlocal first
+        if first is None:
+            first = weakref.ref(group[0])
+            group.clear()
+        else:
+            gc.collect()
+            if first() is None:
+                group.clear()
+
+    rng = random.Random(7)
+    monkeypatch.setattr(rng, "shuffle", shuffle)
+    with FreeAI(provider, prefer=["a"], strategy="random", rng=rng) as ai:
+        assert [m.id for m in ai.models()] == ["b"]
 
 
 def test_health_strategy_sinks_failing_models(clock):
