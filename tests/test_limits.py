@@ -858,6 +858,26 @@ def test_sqlite_prefix_scan_omits_corrupt_rows_and_commits_their_removal(tmp_pat
         assert peer.execute("SELECT COUNT(*) FROM freeai_state WHERE key = 'p:b'").fetchone() == (0,)
 
 
+def test_sqlite_cooldown_scan_skips_oversized_neighbor(server, clock, tmp_path):
+    provider = make_provider(server, models=["cool", "ready"])
+    pending_key = "p:q:peer:m:day:requests"
+    pending = {str(i): [1, 1500, 990] for i in range(250)}
+    with closing(SQLiteStore(tmp_path / "state.db")) as store, make(server, clock, provider, store=store) as ai:
+        with store.transaction() as tx:
+            tx[_model_key(provider.state_id, "cool")] = {"until": clock.now + 30}
+            tx[pending_key] = pending
+        conn = store._conn()
+        previous = conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1024)
+        try:
+            assert ai.status() == {"models": {"p:cool": 30}, "providers": {}}
+            assert ai.chat("hello").text == "hello"
+            assert server.models_called == ["ready"]
+        finally:
+            conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, previous)
+        with store.transaction() as tx:
+            assert tx[pending_key] == pending
+
+
 def test_memory_keys_with_prefix_matches_iter():
     store = MemoryStore()
     with store.transaction() as tx:

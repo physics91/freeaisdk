@@ -244,9 +244,17 @@ class _SQLiteView(MutableMapping[str, Any]):
         the row just read from SQLite.
         """
         stored, add = self._prefix_collector()
-        for key, raw in self._conn.execute(
-            "SELECT key, value FROM freeai_state WHERE key >= ? ORDER BY key", (prefix,)
-        ):
+        if type(prefix) is str and (str, sqlite3.PrepareProtocol) not in sqlite3.adapters:
+            # SQLite must not load a potentially large value just to let Python stop at its key.
+            rows = self._conn.execute(
+                "SELECT key, CASE WHEN instr(key, :prefix) = 1 THEN value END "
+                "FROM freeai_state WHERE key >= :prefix ORDER BY key",
+                {"prefix": prefix},
+            )
+        else:
+            # An adapter can use a different SQL lower bound from the literal Python prefix.
+            rows = self._conn.execute("SELECT key, value FROM freeai_state WHERE key >= ? ORDER BY key", (prefix,))
+        for key, raw in rows:
             if not key.startswith(prefix):
                 break
             if key in self._deleted:
