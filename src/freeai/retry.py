@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 class RetryBudget:
     """gRPC-style retry throttle: server failures spend a token, successes earn ``token_ratio``.
 
-    While fewer than half the tokens remain, a request stops failing over after a server failure,
+    A request stops failing over when a server failure leaves the budget at half capacity or less,
     so an upstream outage does not turn every call into a sweep over every free endpoint.
     """
 

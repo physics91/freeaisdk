@@ -187,8 +187,9 @@ def test_retry_budget_stops_failover_during_outages(clock):
     for model in ("m1", "m2", "m3"):
         server.on(model, error(503, "overloaded"))
     ai = make(clock, plain(server), retry_budget=RetryBudget(max_tokens=4), max_attempts=3)
-    with pytest.raises(ExhaustedError):
+    with pytest.raises(ExhaustedError, match="retry budget"):
         ai.chat("hi")
+    assert len(server.calls) == 2
     clock.now += 600
     with pytest.raises(ExhaustedError, match="retry budget") as info:
         ai.chat("hi")
