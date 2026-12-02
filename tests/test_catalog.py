@@ -1,6 +1,5 @@
 import asyncio
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -126,54 +125,55 @@ def test_sync_catalog_single_flight_and_lock_not_held_during_discover():
 
 
 def test_sync_pools_fetches_cold_catalogs_in_parallel():
-    delay = 0.15
+    reads = threading.Barrier(2, timeout=5)
 
     class Slow(Provider):
         def __init__(self, name: str) -> None:
             super().__init__(name, "https://example.test", api_key="k", keyless=False)
 
         def _discover(self) -> list[ModelInfo]:
-            time.sleep(delay)
+            reads.wait()
             return [ModelInfo(self.name, "m")]
 
     ai = FreeAI([Slow("a"), Slow("b")], max_wait=0.0)
-    started = time.perf_counter()
     pools = ai._pools()
-    elapsed = time.perf_counter() - started
-    assert set(pools) == {"a", "b"}
-    assert elapsed < delay * 1.7  # wall clock ~max(delay), not the sequential sum
+    assert {name: keys(models) for name, models in pools.items()} == {"a": ["a:m"], "b": ["b:m"]}
 
 
 def test_sync_plan_overlaps_pools_with_quota_refresh():
-    delay = 0.15
     from freeai.limits import RateSnapshot
+
+    reads = threading.Barrier(2, timeout=5)
+    refreshed = threading.Event()
 
     class Both(Provider):
         def __init__(self, name: str) -> None:
             super().__init__(name, "https://example.test", api_key="k", keyless=False)
 
         def _discover(self) -> list[ModelInfo]:
-            time.sleep(delay)
+            reads.wait()
             return [ModelInfo(self.name, "m")]
 
         def _quota_path(self) -> str | None:
             return "/quota"
 
         def refresh_quota(self):
-            time.sleep(delay)
+            reads.wait()
+            refreshed.set()
             return [RateSnapshot("day", "requests", 10, 9, "provider")]
 
     ai = FreeAI([Both("a")], max_wait=0.0)
     request = ai._request("hi", None, None, (), None, {})
-    started = time.perf_counter()
-    ai._plan(request, None, None)
-    elapsed = time.perf_counter() - started
-    assert elapsed < delay * 1.7  # catalog and quota overlap on first plan
+    plan = ai._plan(request, None, None)
+    assert keys(plan.ordered) == ["a:m"]
+    assert refreshed.is_set()
 
 
 def test_sync_warmups_refresh_quota_in_parallel():
-    delay = 0.15
     from freeai.limits import RateSnapshot
+
+    reads = threading.Barrier(2, timeout=5)
+    refreshed = []
 
     class SlowQuota(Provider):
         def __init__(self, name: str) -> None:
@@ -183,15 +183,14 @@ def test_sync_warmups_refresh_quota_in_parallel():
             return "/quota"
 
         def refresh_quota(self):
-            time.sleep(delay)
+            reads.wait()
+            refreshed.append(self.name)
             return [RateSnapshot("day", "requests", 10, 9, "provider")]
 
     ai = FreeAI([SlowQuota("a"), SlowQuota("b")], max_wait=0.0)
     warmups = ai._router.claim_warmups({"a", "b"})
-    started = time.perf_counter()
     ai._observe_warmups(warmups)
-    elapsed = time.perf_counter() - started
-    assert elapsed < delay * 1.7
+    assert sorted(refreshed) == ["a", "b"]
 
 
 def _listing(*ids: str) -> httpx.Client:
