@@ -1,10 +1,12 @@
 import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import httpx
 
 from freeai import AsyncFreeAI, CatalogDrift, FreeAI, Groq, OpenRouter, Provider
+from freeai.providers import _catalog_mixin
 from freeai.types import ModelInfo
 
 from .conftest import FakeServer
@@ -80,6 +82,34 @@ def test_catalog_is_cached(server: FakeServer):
     assert server.catalog_fetches == 1
     ai.models(refresh=True)
     assert server.catalog_fetches == 2
+
+
+def test_stale_catalog_retries_after_failed_refresh_finishes(clock, monkeypatch):
+    monkeypatch.setattr(_catalog_mixin, "time", SimpleNamespace(monotonic=clock))
+    start = clock.now
+    reads = []
+    replies = iter(("old", None, "new"))
+
+    def catalog(request):
+        assert request.method == "GET" and request.url.path == "/models"
+        reads.append(clock.now)
+        model = next(replies)
+        if model is None:
+            clock.now += 20  # time spent waiting for the failed refresh
+            return httpx.Response(503)
+        return httpx.Response(200, json={"data": [{"id": model}]})
+
+    with httpx.Client(transport=httpx.MockTransport(catalog)) as http:
+        provider = Provider("p", "https://p.example", keyless=True, http_client=http, catalog_ttl=600)
+        with FreeAI(provider) as ai:
+            assert keys(ai.models()) == ["p:old"]
+            clock.now += 601
+            assert keys(ai.models()) == ["p:old"]
+            clock.now += 59
+            assert keys(ai.models()) == ["p:old"]
+            clock.now += 2
+            assert keys(ai.models()) == ["p:new"]
+    assert reads == [start, start + 601, start + 682]
 
 
 def test_list_models_copy_isolates_cache_and_snapshot_is_shared(server: FakeServer):
