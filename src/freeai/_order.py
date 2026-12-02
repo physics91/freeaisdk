@@ -67,9 +67,17 @@ class OrderPolicy:
             # Same patterns drive filter and prefer-order; compute rank once per model.
             pool = []
             ranks = {}
+            literals = None
+            needed = _literal_threshold(request.models)
             for provider in self.providers:
-                for m in pools.get(provider.name, ()):
-                    rank = _rank(m, request.models)
+                models = pools.get(provider.name, ())
+                if needed and (type(models) is list or type(models) is tuple):
+                    needed -= len(models)
+                    if needed <= 0:
+                        literals = _literal_ranks(request.models)
+                        needed = 0
+                for m in models:
+                    rank = _rank(m, request.models, literals)
                     if rank < len(request.models):
                         pool.append(m)
                         ranks[m.key] = rank
@@ -101,11 +109,16 @@ class OrderPolicy:
         if self.strategy != "quota":
             return None
         patterns = request.models or request.prefer or self.prefer
+        literals = None
+        if request.models and (type(ordered) is list or type(ordered) is tuple):
+            needed = _literal_threshold(request.models)
+            if needed and len(ordered) >= needed:
+                literals = _literal_ranks(request.models)
         tiers: dict[str, int] = {}
         last: tuple[bool, int] | None = None
         index = -1
         for model in ordered:
-            group = (model.is_router, _rank(model, patterns))
+            group = (model.is_router, _rank(model, patterns, literals))
             if group != last:
                 index, last = index + 1, group
             tiers[model.key] = index
@@ -141,11 +154,29 @@ class OrderPolicy:
         return ordered
 
 
-def _rank(model: ModelInfo, patterns: Sequence[str]) -> int:
+def _literal_threshold(patterns: Sequence[str]) -> int:
+    """Minimum catalog size at which indexing a long explicit list pays off; zero disables it."""
+    size = len(patterns)
+    return min(size, 64) if size >= 16 else 0
+
+
+def _literal_ranks(patterns: Sequence[str]) -> dict[str, int] | None:
+    if any(type(p) is not str or "*" in p or "?" in p or "[" in p for p in patterns):
+        return None
+    ranks: dict[str, int] = {}
+    for index, pattern in enumerate(patterns):
+        ranks.setdefault(pattern, index)
+    return ranks
+
+
+def _rank(model: ModelInfo, patterns: Sequence[str], literals: dict[str, int] | None = None) -> int:
     """Index of the first pattern matching the model's id or provider:id key, else len(patterns)."""
     if not patterns:
         return 0
     key = model.key
+    if literals is not None and type(model) is ModelInfo and type(model.id) is str and type(model.provider) is str:
+        missing = len(patterns)
+        return min(literals.get(key, missing), literals.get(model.id, missing))
     for index, matcher in enumerate(_compiled_globs(patterns)):
         if matcher.match(key) is not None or matcher.match(model.id) is not None:
             return index

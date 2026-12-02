@@ -71,6 +71,17 @@ def test_reject_response_fails_over_without_cooldown(make_ai, server):
     assert ai.status()["models"] == {}
 
 
+def test_long_explicit_list_uses_first_matching_spelling_on_failover(clock, server):
+    others = [f"x{i}" for i in range(70)]
+    models = ["a", "p:a", "first", *others]
+    # "p:a" matches both the qualified name of "a" and the literal ID "p:a".
+    names = ["p:a", "first", *reversed(others), "a", "p:p:a", "p:a"]
+    server.on("a", error(503, "temporarily unavailable"))
+    with make(clock, plain(server, models=models), strategy="quota") as ai:
+        assert ai.chat("hi", model=names).requested_model == "p:a"
+    assert server.models_called == ["a", "p:a"]
+
+
 def test_reject_response_exception_keeps_request_quota(clock):
     server = FakeServer()
     server.on("m1", ok("x"), ok("y"))
