@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from .cooldown import _cooldown_entry, _cooldown_failure_count, _cooldown_until
-from .limits import Cost, RateSnapshot, State, _finite_float
+from .limits import Cost, Limit, RateSnapshot, State, _finite_float
 from .types import Requirements
 
 
@@ -102,9 +102,30 @@ def _learned_identity(entry: Mapping[str, Any]) -> tuple[Any, Any, Any, Any] | N
     return per, unit, scope, model
 
 
-def _covered(*groups: Iterable[RateSnapshot]) -> set[tuple[str, str]]:
-    """Windows whose counters the platform just reported, so local estimates must not touch them."""
-    return {(s.per, s.unit) for group in groups for s in group}
+type _ReportedWindows = dict[tuple[str, str], set[str]]
+
+
+def _target(window: Limit | RateSnapshot, model_id: str) -> str:
+    return f"{model_id}" if window.scope == "model" else "*"  # same target as Limit.key()
+
+
+def _covered(model_id: str, *groups: Iterable[RateSnapshot]) -> _ReportedWindows:
+    """Adaptation checks for any reading of a window; settlement checks its specific counter."""
+    covered: _ReportedWindows = {}
+    for group in groups:
+        for snapshot in group:
+            covered.setdefault((snapshot.per, snapshot.unit), set()).add(_target(snapshot, model_id))
+    return covered
+
+
+def _unreported(limits: list[Limit], model_id: str, covered: _ReportedWindows) -> list[Limit]:
+    if not covered:
+        return limits
+    return [
+        limit
+        for limit in limits
+        if (targets := covered.get((limit.per, limit.unit))) is None or _target(limit, model_id) not in targets
+    ]
 
 
 def _usage_number(value: Any) -> float | None:

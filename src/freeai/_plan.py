@@ -18,7 +18,9 @@ from ._routing_types import (
     _model_key,
     _output_tokens,
     _provider_key,
+    _ReportedWindows,
     _total_tokens,
+    _unreported,
 )
 from .cooldown import cooldown_fail, cooldown_ready_at
 from .errors import (
@@ -250,7 +252,7 @@ class Plan:
         model: ModelInfo,
         failure: ProviderFailure,
         probed: tuple[tuple[str, float], ...],
-        covered: set[tuple[str, str]],
+        covered: _ReportedWindows,
         cost: Cost,
         now: float,
     ) -> None:
@@ -315,7 +317,7 @@ class Plan:
         sid = provider.state_id
         try:
             observations = [*failure.snapshots, *snapshots]
-            covered = _covered(observations, self._admitted)
+            covered = _covered(model.id, observations, self._admitted)
             with router._lock, router.store.transaction() as tx:
                 if reservation.keys:
                     pending_drop(tx, reservation.id, reservation.keys)
@@ -338,7 +340,7 @@ class Plan:
                 delta = _settlement(spent, cost.tokens, self._accepted)
                 output_spent = _output_tokens(usage)
                 output_delta = _settlement(output_spent, cost.output_tokens, self._accepted)
-                limits = [lim for lim in router._limits(tx, provider, model.id) if (lim.per, lim.unit) not in covered]
+                limits = _unreported(router._limits(tx, provider, model.id), model.id, covered)
                 # A pure refund cannot undo a charge in a window learned after reservation.
                 token_keys = reservation.keys if spent is None else None
                 output_keys = reservation.keys if output_spent is None else None
@@ -422,7 +424,7 @@ class Plan:
         sid = provider.state_id
         try:
             snapshots = list(snapshots)
-            covered = _covered(snapshots, self._admitted)
+            covered = _covered(model.id, snapshots, self._admitted)
             with router._lock, router.store.transaction() as tx:
                 if reservation.keys:
                     pending_drop(tx, reservation.id, reservation.keys)
@@ -433,11 +435,11 @@ class Plan:
                 cost = router.cost(provider, self.request)
                 delta = _settlement(_total_tokens(usage), cost.tokens, True)
                 output_delta = _settlement(_output_tokens(usage), cost.output_tokens, True)
-                limits = [lim for lim in router._limits(tx, provider, model.id) if (lim.per, lim.unit) not in covered]
+                limits = _unreported(router._limits(tx, provider, model.id), model.id, covered)
                 sizes = dict(probed)
                 for limit in limits:  # a request sent beyond an estimated window was accepted
                     key = limit.key(sid, model.id)
-                    if limit.estimate and key in sizes:
+                    if limit.estimate and key in sizes and (limit.per, limit.unit) not in covered:
                         _adapt.grow(tx, limit, key, sizes[key])
                 quota_adjust(tx, limits, sid, model.id, "tokens", delta, now, provider.reset_tz)
                 quota_adjust(tx, limits, sid, model.id, "output_tokens", output_delta, now, provider.reset_tz)

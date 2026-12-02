@@ -1724,6 +1724,22 @@ def test_unsent_attempt_refunds_only_windows_charged_at_reservation(server, cloc
     assert server.models_called == ["m"]
 
 
+@pytest.mark.parametrize("reported_scope", ["model", "provider"])
+def test_token_header_settles_only_its_own_scope(server, clock, reported_scope):
+    store = MemoryStore()
+    limits = [tpd(100, scope=scope) for scope in ("model", "provider")]
+    provider = make_provider(server, models=["m"], limits=limits)
+    provider.header_scope = reported_scope
+    server.on("m", ok(headers={"x-ratelimit-limit-tokens-day": "100", "x-ratelimit-remaining-tokens-day": "97"}))
+    with make(server, clock, provider, store=store) as ai:
+        assert ai.chat("hello", max_tokens=60).text == "hello"
+        with store.transaction() as tx:
+            for limit in limits:
+                used = quota_used(tx, limit, provider.state_id, "m", clock.now, "UTC")
+                assert used == (3 if limit.scope == reported_scope else 4)
+        assert ai.chat("again", max_tokens=60).text == "hello"
+
+
 def test_http_failure_without_usage_keeps_a_peer_reported_token_window(server, clock):
     store = MemoryStore()
     requests = Limit(20, "month")
