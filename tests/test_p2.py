@@ -142,6 +142,33 @@ def proxy(make_ai):
         yield start
 
 
+@pytest.mark.parametrize("error", [BrokenPipeError, KeyboardInterrupt])
+def test_proxy_startup_output_failure_closes_the_client(monkeypatch, error):
+    provider = Provider("p", "https://p.example", keyless=True, models=["m1"])
+    ai = FreeAI(provider)
+    failure = error()
+
+    def fail_output(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(server_module, "print", fail_output, raising=False)
+    monkeypatch.setattr(ProxyServer, "serve_forever", lambda self: pytest.fail("server started after output failure"))
+    with closing(provider._client()) as http:
+        if error is KeyboardInterrupt:
+            close = ai.close
+
+            def faulty_close():
+                close()
+                raise ValueError("secondary failure")
+
+            monkeypatch.setattr(ai, "close", faulty_close)
+        with pytest.raises(error) as caught:
+            server_module.serve(ai, port=0)
+        assert http.is_closed and caught.value is failure
+        if error is KeyboardInterrupt:
+            assert any("ValueError" in note for note in failure.__notes__)
+
+
 def test_proxy_chat_models_and_stream(proxy, server):
     url = proxy().url
     with httpx.Client(base_url=url, timeout=10) as http:

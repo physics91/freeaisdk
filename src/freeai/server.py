@@ -332,8 +332,15 @@ def _is_loopback(host: str) -> bool:
 def serve(ai: FreeAI, *, host: str = "127.0.0.1", port: int = 8787, token: str | None = None) -> None:
     """Run the proxy until interrupted."""
     with ProxyServer(ai, (host, port), token=token) as server:
-        logger.warning("freeai proxy listening on %s (providers: %s)", server.url, [p.name for p in ai.providers])
-        print(f"freeai: OpenAI-compatible endpoint at {server.url}", flush=True)
+        try:
+            logger.warning("freeai proxy listening on %s (providers: %s)", server.url, [p.name for p in ai.providers])
+            print(f"freeai: OpenAI-compatible endpoint at {server.url}", flush=True)
+        except BaseException as exc:
+            try:
+                ai.close()
+            except Exception as cleanup_error:
+                exc.add_note(f"Closing the client also failed: {type(cleanup_error).__name__}")
+            raise
         try:
             server.serve_forever()
         except KeyboardInterrupt:
