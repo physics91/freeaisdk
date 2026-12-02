@@ -606,14 +606,16 @@ def test_sqlite_store_keeps_infinite_auth_cooldown_and_isolates_keys(tmp_path, c
     path = tmp_path / "state.db"
     server = FakeServer()
     server.on("m1", error(401, "bad key"))
-    with pytest.raises(ExhaustedError, match="check the API keys"):
-        make(server, clock, make_provider(server, models=["m1"]), store=SQLiteStore(path)).chat("hi")
+    with closing(SQLiteStore(path)) as store, pytest.raises(ExhaustedError, match="check the API keys"):
+        make(server, clock, make_provider(server, models=["m1"]), store=store).chat("hi")
 
-    reopened = make(server, clock, make_provider(server, models=["m1"]), store=SQLiteStore(path))
-    assert math.isinf(reopened.status()["providers"]["p"])
+    with closing(SQLiteStore(path)) as store:
+        reopened = make(server, clock, make_provider(server, models=["m1"]), store=store)
+        assert math.isinf(reopened.status()["providers"]["p"])
 
     fresh = Provider("p", "https://p.example/v1", api_key="new-key", models=["m1"], http_client=FakeServer().client())
-    assert make(server, clock, fresh, store=SQLiteStore(path)).status()["providers"] == {}  # a new key is a new account
+    with closing(SQLiteStore(path)) as store:
+        assert make(server, clock, fresh, store=store).status()["providers"] == {}  # a new key is a new account
 
 
 def test_failure_kind_rejected_has_no_cooldown():
