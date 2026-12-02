@@ -4,7 +4,8 @@ import asyncio
 import json
 import threading
 import time
-from contextlib import aclosing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing, closing
 
 import httpx
 import pytest
@@ -29,37 +30,41 @@ def _stream_reply() -> httpx.Response:
     return response
 
 
-def test_threads_waiting_for_quota_wake_when_headers_free_it():
-    at_server, go_on, finished = threading.Event(), threading.Event(), threading.Event()
+def test_threads_waiting_for_quota_wake_when_headers_free_it(monkeypatch):
+    at_server, waiting, go_on = threading.Event(), threading.Event(), threading.Event()
 
     def first(body: dict) -> httpx.Response:
         at_server.set()
-        time.sleep(0.3)  # the second request starts waiting meanwhile
+        assert waiting.wait(5)
         return _stream_reply()
 
     server = FakeServer().on("m1", first, ok(model="m1"))
-    streamed: list[str] = []
 
-    def read(ai: FreeAI) -> None:
-        chunks = ai.stream("hi")
-        text = next(chunks).text  # headers came first: the platform has accepted this request
-        go_on.wait(10)  # hold the stream open, so only its acceptance can wake the other request
-        streamed.append(text + "".join(c.text for c in chunks))
-        finished.set()
+    def read(ai: FreeAI) -> str:
+        with closing(ai.stream("hi")) as chunks:
+            text = next(chunks).text
+            assert go_on.wait(10)  # hold the stream open, so only its acceptance can wake the peer
+            return text + "".join(c.text for c in chunks)
 
     with FreeAI(_provider(http_client=server.client()), max_wait=60) as ai:
-        reader = threading.Thread(target=read, args=(ai,))
-        reader.start()
-        assert at_server.wait(5)
-        started = time.monotonic()
-        ai.chat("hi")
-        waited = time.monotonic() - started
-        assert not finished.is_set()
-        go_on.set()
-        reader.join(5)
-    assert streamed == ["hi"]
+        real_sleep = ai._wakeups._sleep
+
+        def wait_for_headers(event, delay, version):
+            waiting.set()  # the peer is already in the wake queue
+            assert real_sleep(event, min(delay, 5), version) and event.is_set()
+            return True
+
+        monkeypatch.setattr(ai._wakeups, "_sleep", wait_for_headers)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            reader = pool.submit(read, ai)
+            try:
+                assert at_server.wait(5)
+                assert ai.chat("hi").text == "hello"
+                assert not reader.done()
+            finally:
+                go_on.set()
+            assert reader.result(timeout=5) == "hi"
     assert len(server.calls) == 2
-    assert waited < 5  # not the ~43 s computed before the headers arrived
 
 
 def test_tasks_waiting_for_quota_wake_when_headers_free_it():
