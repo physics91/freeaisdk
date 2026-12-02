@@ -1210,22 +1210,25 @@ def test_client_close_does_not_resume_a_failed_provider_iterator(monkeypatch, cl
     assert caught.value is expected and visits == [0, 1]
 
 
-def test_sqlite_corrupt_json_row_raises_keyerror_and_is_deleted(tmp_path):
-    import sqlite3
-
+@pytest.mark.parametrize("raw", ["{not-json", "\ufeff{}"])
+def test_sqlite_corrupt_json_row_raises_keyerror_and_is_deleted(tmp_path, raw):
     path = tmp_path / "corrupt.db"
     store = SQLiteStore(path)
     store.close()
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE IF NOT EXISTS freeai_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    conn.execute("INSERT INTO freeai_state (key, value) VALUES (?, ?)", ("bad", "{not-json"))
+    conn.execute("INSERT INTO freeai_state (key, value) VALUES (?, ?)", ("bad", raw))
     conn.commit()
     conn.close()
 
     store = SQLiteStore(path)
     with store.transaction() as tx:
-        with pytest.raises(KeyError):
+        with pytest.raises(json.JSONDecodeError) as expected:
+            json.loads(raw)
+        with pytest.raises(KeyError) as missing:
             _ = tx["bad"]
+        assert isinstance(missing.value.__context__, json.JSONDecodeError)
+        assert str(missing.value.__context__) == str(expected.value)
         tx["ok"] = {"n": 1}
     with store.transaction() as tx:
         assert "bad" not in tx

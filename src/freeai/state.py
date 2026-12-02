@@ -184,7 +184,9 @@ class _SQLiteView(MutableMapping[str, Any]):
             self._missing.add(key)
             raise KeyError(key)
         try:
-            value = json.loads(row[0])
+            raw = row[0]
+            # Keep loads()'s BOM diagnostic as the context of a missing-key error.
+            value = _decode_text(raw) if type(raw) is str and not raw.startswith("\ufeff") else json.loads(raw)
         except json.JSONDecodeError:
             # Corrupt rows must not crash routing; drop them like a missing key.
             self._cache.pop(key, None)
