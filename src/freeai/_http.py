@@ -127,7 +127,7 @@ def _parse_proto_duration(value: Any) -> float | None:
             return None
         try:
             number = float(seconds) + float(nanos) / 1e9
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         return max(0.0, number) if math.isfinite(number) else None
     return None

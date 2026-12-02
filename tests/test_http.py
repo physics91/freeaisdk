@@ -36,6 +36,15 @@ def test_retry_hint_sources(headers, error, expected):
     assert result == (pytest.approx(expected) if expected is not None else None)
 
 
+@pytest.mark.parametrize("field", ["seconds", "nanos"])
+def test_oversized_retry_duration_leaves_later_hints_available(field):
+    details = [
+        {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": {field: 10**400}},
+        {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "3.125s"},
+    ]
+    assert retry_hint({}, {"details": details}, now=NOW) == 3.125
+
+
 def test_reset_headers_are_opt_in_per_dialect():
     groq_like = {"x-ratelimit-reset-requests": "2m59.56s"}
     assert retry_hint(groq_like, {}, reset_headers=()) is None
