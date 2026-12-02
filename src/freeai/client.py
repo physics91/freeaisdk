@@ -335,7 +335,10 @@ class _ClientBase:
                 return True
             if use_literals and type(model_id) is str and model_id.isascii():
                 key = f"{drift.provider}:{model_id.lower()}"
-                return not any(literal in key for literal in _DEFAULT_LITERALS)
+                for literal in _DEFAULT_LITERALS:  # noqa: SIM110 - avoid a generator per catalog entry
+                    if literal in key:
+                        return False
+                return True
             # Catalogs spell ids freely ("Qwen3Guard-Gen-8B", "Qwen3-Embedding-8B"): also match in lower case.
             spellings = {model_id, model_id.lower()}
             return all(_rank(ModelInfo(drift.provider, s), exclude) == len(exclude) for s in spellings)
