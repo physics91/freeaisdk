@@ -12,7 +12,7 @@ import math
 import re
 from collections.abc import Iterable, MutableMapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -743,8 +743,15 @@ def _next_boundary(per: Window, now: float, tz: str) -> float:
     zone = _zone(tz)
     moment = datetime.fromtimestamp(now, zone)
     if per == "day":
-        start = datetime.combine(moment.date() + timedelta(days=1), datetime.min.time(), tzinfo=zone)
-    else:
-        year, month = (moment.year + 1, 1) if moment.month == 12 else (moment.year, moment.month + 1)
-        start = datetime(year, month, 1, tzinfo=zone)
-    return start.timestamp()
+        # ZoneInfo retains its lookup key, which can be a caller-owned str subclass.
+        midnight = _cached_next_midnight if type(getattr(zone, "key", "")) is str else _next_midnight
+        return midnight(moment.date(), zone)
+    year, month = (moment.year + 1, 1) if moment.month == 12 else (moment.year, moment.month + 1)
+    return datetime(year, month, 1, tzinfo=zone).timestamp()
+
+
+def _next_midnight(day: date, zone: tzinfo) -> float:
+    return datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=zone).timestamp()
+
+
+_cached_next_midnight = lru_cache(maxsize=64)(_next_midnight)
