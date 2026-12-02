@@ -93,7 +93,7 @@ class Observe:
                 by_id[identity] = entry
         # Sorted only for stable store bytes; consumers treat the registry as a bag.
         tx[_learned_key(sid)] = [
-            by_id[identity] for identity in sorted(by_id, key=lambda item: (*item[:3], item[3] or ""))
+            by_id[identity] for identity in sorted(by_id, key=lambda item: item if item[3] else (*item[:3], ""))
         ]
 
     def status(self) -> dict[str, dict[str, float]]:
