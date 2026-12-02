@@ -646,7 +646,11 @@ class FreeAI(_ClientBase):
             if not output.answered and router.retry_on_empty:
                 plan.failed(target, empty_stream(target), started, usage=output.usage)
                 continue
-            plan.succeeded(target, started, usage=output.usage, served_model=output.served)
+            try:
+                plan.succeeded(target, started, usage=output.usage, served_model=output.served)
+            except Exception:
+                output.release_text()  # don't retain the delivered reply in a settlement traceback
+                raise
             return
 
 

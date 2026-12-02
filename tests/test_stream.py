@@ -1,4 +1,5 @@
 import json
+import sys
 
 import httpx
 import pytest
@@ -8,7 +9,7 @@ from freeai._http import Headers
 from freeai._plan import Plan
 from freeai._sse import is_event_stream
 
-from .conftest import completion, delta, error, sse
+from .conftest import completion, delta, error, ok, sse
 
 ALPHA, BETA = "alpha/one:free", "beta/two:free"
 
@@ -101,6 +102,37 @@ def test_error_after_output_raises_with_partial_text(make_ai, server):
     assert info.value.partial_text == "partial answer"
     assert "".join(received) == "partial answer"
     assert server.models_called == [ALPHA]
+
+
+@pytest.mark.skipif(not hasattr(sys, "getrefcount"), reason="requires observable string reference counts")
+def test_settlement_error_does_not_hold_earlier_stream_text(make_ai, server, tmp_path):
+    import gc
+    import sqlite3
+    from contextlib import closing
+
+    from freeai import SQLiteStore
+
+    path = tmp_path / "stream.db"
+    server.on(ALPHA, sse(delta("first chunk"), delta("last chunk")), ok("ok"))
+    with (
+        closing(SQLiteStore(path, timeout=0)) as store,
+        closing(sqlite3.connect(path)) as locker,
+        make_ai(store=store, openrouter={"models": [ALPHA], "max_concurrency": 1}) as ai,
+    ):
+        stream = ai.stream("hi")
+        first = next(stream).text
+        assert next(stream).text == "last chunk"
+        locker.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.OperationalError, match="locked") as failure:
+            next(stream)
+        locker.rollback()
+        assert ai.chat("again").text == "ok"
+
+    # Dropping the saved traceback must not release a reference to text already delivered.
+    before = sys.getrefcount(first)
+    del failure
+    gc.collect()
+    assert sys.getrefcount(first) == before
 
 
 def test_stream_failure_forwards_chunk_usage(make_ai, server, monkeypatch):
