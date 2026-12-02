@@ -19,7 +19,7 @@ from ._core import (
     output_limit_failure,
 )
 from ._messages import _StreamOutput
-from .client import _NO_COST, _POLL_SECONDS, _ClientBase, _read_version
+from .client import _NO_COST, _POLL_SECONDS, _ClientBase, _discard_waiter, _read_version
 from .errors import FailureKind, FreeAIError, OutputLimitError, ProviderFailure, StreamInterrupted
 from .providers import Provider
 from .types import CatalogDrift, ChatResponse, ModelInfo, Requirements, StreamChunk
@@ -88,10 +88,8 @@ class _Wakeups:
             claimed = not waiter.alive
             waiter.alive = False
             queue = self._waiting.get(group)
-            if not claimed and queue is not None and waiter in queue:
-                queue.remove(waiter)
-                if not queue:
-                    del self._waiting[group]
+            if not claimed and queue is not None and _discard_waiter(queue, waiter) and not queue:
+                del self._waiting[group]
             # Wake claimed us after timeout/cancel: pass the signal to the next peer.
             if claimed and left_early and self._waiting.get(group):
                 self.wake()

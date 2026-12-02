@@ -61,6 +61,18 @@ class _Waiter:
         self.alive = True
 
 
+def _discard_waiter[T](queue: deque[T], waiter: T) -> bool:
+    """Remove a wait slot once, without scanning the group when its newest request leaves."""
+    if queue and queue[-1] is waiter:
+        queue.pop()
+        return True
+    try:
+        queue.remove(waiter)
+    except ValueError:
+        return False
+    return True
+
+
 class _Wakeups:
     """Requests of this client waiting for quota, grouped by the models they can still use.
 
@@ -123,10 +135,8 @@ class _Wakeups:
                 claimed = not waiter.alive
                 waiter.alive = False
                 queue = self._waiting.get(group)
-                if not claimed and queue is not None and waiter in queue:
-                    queue.remove(waiter)
-                    if not queue:
-                        del self._waiting[group]
+                if not claimed and queue is not None and _discard_waiter(queue, waiter) and not queue:
+                    del self._waiting[group]
                 # Wake took our slot after we timed out: pass the signal to the next peer.
                 forward = claimed and not woken and bool(self._waiting.get(group))
             if forward:
