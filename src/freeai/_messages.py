@@ -36,6 +36,7 @@ def _param_active(value: Any) -> bool:
 _CHARS_PER_TOKEN = 4  # rough size estimate, refined by ``usage`` after each response
 _TOKENS_PER_ATTACHMENT = 1000  # images/audio/files count as a flat amount instead of their base64 size
 _DEFAULT_OUTPUT_TOKENS = 512  # output reserve when the caller sets no max_tokens
+_dump_tools = json.JSONEncoder(default=str).encode  # the estimate includes the default JSON whitespace
 
 
 def _tool_call_items(value: Any) -> tuple[dict[str, Any], ...]:
@@ -215,9 +216,9 @@ def _estimate_tokens(payload: Mapping[str, Any], chars: int, attachments: int) -
     """Prompt plus output reserve, in tokens; attachments count as a flat amount."""
     for message in payload.get("messages", []):
         if isinstance(message, dict) and message.get("tool_calls"):
-            chars += len(json.dumps(message["tool_calls"], default=str))
+            chars += len(_dump_tools(message["tool_calls"]))
     if payload.get("tools"):
-        chars += len(json.dumps(payload["tools"], default=str))
+        chars += len(_dump_tools(payload["tools"]))
     # ``0`` is a valid reserve (falsy); only a missing/invalid value falls back to the default.
     if (output := payload.get("max_completion_tokens")) is None:
         output = payload.get("max_tokens")
