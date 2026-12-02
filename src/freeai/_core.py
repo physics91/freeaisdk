@@ -287,7 +287,7 @@ class Router:
         sent_at: float | None = None,
     ) -> None:
         """Apply the plan's private snapshot list to an open transaction under ``_lock``."""
-        self._observe.apply_tx(tx, provider_name, model_id, snapshots, sent_at, _owned=True)
+        self._observe.apply_tx(tx, provider_name, model_id, snapshots, sent_at)
 
     def status(self) -> dict[str, dict[str, float]]:
         """Remaining cooldown seconds per model key and per provider."""
