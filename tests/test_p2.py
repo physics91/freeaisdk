@@ -165,11 +165,18 @@ def test_proxy_chat_models_and_stream(proxy, server):
 
 
 def test_proxy_stream_interrupted_omits_done(proxy, server):
+    received = threading.Event()
     failing = {
         "error": {"code": 502, "message": "provider crashed"},
         "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}],
     }
-    server.on(ALPHA, sse(delta("partial"), failing))
+
+    def frames():
+        yield f"data: {json.dumps(delta('partial'))}\n\n".encode()
+        if received.wait(5):  # fail upstream only after the client can dispatch the first event
+            yield f"data: {json.dumps(failing)}\n\n".encode()
+
+    server.on(ALPHA, httpx.Response(200, content=frames(), headers={"Content-Type": "text/event-stream"}))
     url = proxy().url
     with (
         httpx.Client(base_url=url, timeout=10) as http,
@@ -178,10 +185,14 @@ def test_proxy_stream_interrupted_omits_done(proxy, server):
         ) as response,
     ):
         assert response.status_code == 200
-        lines = [line for line in response.iter_lines() if line.startswith("data: ")]
-    assert lines[-1] != "data: [DONE]"
-    assert all(line != "data: [DONE]" for line in lines)
-    payload = json.loads(lines[-1][6:])
+        lines = response.iter_lines()
+        first = next(lines)
+        assert first.startswith("data: ") and json.loads(first[6:])["choices"][0]["delta"]["content"] == "partial"
+        assert next(lines, None) == ""
+        received.set()
+        last, delimiter = lines
+    assert last.startswith("data: ") and delimiter == ""
+    payload = json.loads(last[6:])
     assert payload["error"]["type"] == "server_error"
     assert "interrupted" in payload["error"]["message"].lower() or "crashed" in payload["error"]["message"].lower()
 
