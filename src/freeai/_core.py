@@ -274,7 +274,8 @@ class Router:
 
     def observe_warmups(self, providers: Sequence[Provider], snapshots: Sequence[list[RateSnapshot]]) -> None:
         """Record quota endpoint readings against each provider, in request order."""
-        self.observe_many((provider.name, "*", snaps) for provider, snaps in zip(providers, snapshots, strict=True))
+        items = ((provider.name, "*", snaps) for provider, snaps in zip(providers, snapshots, strict=True))
+        self._observe.observe_many(items, warmup_claims=self._warmed)
 
     def _observe_tx(
         self,

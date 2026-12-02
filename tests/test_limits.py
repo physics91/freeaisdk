@@ -6,7 +6,7 @@ import json
 import math
 import sqlite3
 import traceback
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 import httpx
 import pytest
@@ -21,6 +21,7 @@ from freeai import (
     Groq,
     Limit,
     ModelInfo,
+    OpenRouter,
     Provider,
     RateSnapshot,
     Scope,
@@ -674,6 +675,46 @@ def test_sqlite_setup_failure_closes_owned_connection(tmp_path, monkeypatch, fau
     (conn,) = opened
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         conn.execute("SELECT 1")
+
+
+def test_quota_warmup_retries_after_a_busy_store(server, clock, tmp_path):
+    path = tmp_path / "quota.db"
+    with closing(SQLiteStore(path, timeout=0)) as store, closing(SQLiteStore(path)) as peer, server.client() as http:
+        provider = OpenRouter("k", models=["m"], http_client=http)
+        with FreeAI(provider, store=store, clock=clock, max_wait=0) as ai:
+            with peer.transaction(), pytest.raises(sqlite3.OperationalError) as busy:
+                ai.chat("first")
+            assert busy.value.sqlite_errorcode == sqlite3.SQLITE_BUSY
+            server.daily.update(used=50, limit=50, remaining=0)
+            with pytest.raises(ExhaustedError, match="rate limited"):
+                ai.chat("next")
+    assert server.paths == ["/api/v1/key"] * 2
+    assert not server.calls
+
+
+def test_quota_warmup_does_not_repeat_after_unacknowledged_commit(server):
+    failure = OSError("commit acknowledgement lost")
+
+    class Store(MemoryStore):
+        fail_once = True
+
+        @contextmanager
+        def transaction(self):
+            with super().transaction() as tx:
+                yield tx
+            if self.fail_once:
+                self.fail_once = False
+                raise failure
+
+    with server.client() as http:
+        provider = OpenRouter("k", models=["m"], http_client=http)
+        with FreeAI(provider, store=Store(), max_wait=0) as ai:
+            with pytest.raises(OSError) as caught:
+                ai.chat("first")
+            assert caught.value is failure
+            assert ai.chat("next").requested_model == "m"
+    assert server.paths == ["/api/v1/key"]
+    assert server.models_called == ["m"]
 
 
 def test_sqlite_view_setup_interrupt_releases_writer(tmp_path, monkeypatch):

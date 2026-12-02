@@ -9,6 +9,7 @@ from typing import Any
 
 from ._routing_types import _learned_identity, _learned_key, _provider_key
 from .cooldown import cooldown_ready_at
+from .errors import _note_cleanup_error
 from .limits import RateSnapshot, State, quota_observe
 from .providers import Provider
 
@@ -37,7 +38,9 @@ class Observe:
         """Update local quota counters with limit state the platform reported."""
         self.observe_many(((provider_name, model_id, snapshots),))
 
-    def observe_many(self, items: Iterable[tuple[str, str, Iterable[RateSnapshot]]]) -> None:
+    def observe_many(
+        self, items: Iterable[tuple[str, str, Iterable[RateSnapshot]]], *, warmup_claims: set[str] | None = None
+    ) -> None:
         """Apply several snapshot batches in one store transaction (empty batches are skipped)."""
         batches: list[tuple[str, str, list[RateSnapshot]]] = []
         for provider_name, model_id, snapshots in items:
@@ -46,9 +49,21 @@ class Observe:
                 batches.append((provider_name, model_id, snaps))
         if not batches:
             return
-        with self._lock, self.store.transaction() as tx:
-            for provider_name, model_id, snaps in batches:
-                self.apply_tx(tx, provider_name, model_id, snaps)
+        with self._lock:
+            entered = False
+            try:
+                with self.store.transaction() as tx:
+                    entered = True
+                    for provider_name, model_id, snaps in batches:
+                        self.apply_tx(tx, provider_name, model_id, snaps)
+            except BaseException as exc:
+                # After entry, a store error can mean partial writes or an unacknowledged commit.
+                if not entered and warmup_claims is not None:
+                    try:
+                        warmup_claims.difference_update(name for name, _, _ in batches)
+                    except Exception as cleanup:
+                        _note_cleanup_error(exc, "Releasing quota warmups", cleanup)
+                raise
 
     def apply_tx(
         self,
