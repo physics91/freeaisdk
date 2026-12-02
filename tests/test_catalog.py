@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from freeai import AsyncFreeAI, CatalogDrift, FreeAI, Groq, OpenRouter, Provider, Requesty
+from freeai import AsyncFreeAI, CatalogDrift, ExhaustedError, FreeAI, Groq, OpenRouter, Provider, Requesty
 from freeai.providers import _catalog_mixin
 from freeai.types import ModelInfo
 
@@ -113,6 +113,23 @@ def test_catalog_is_cached(server: FakeServer):
     assert server.catalog_fetches == 1
     ai.models(refresh=True)
     assert server.catalog_fetches == 2
+
+
+def test_chat_caches_empty_catalog_after_only_model_becomes_paid():
+    model = {"id": "m", "input_price": 0, "output_price": 0}
+    server = FakeServer({"data": [model]})
+    with server.client() as http:
+        provider = Requesty(api_key="k", http_client=http)
+        with FreeAI(provider, max_wait=0) as ai:
+            assert ai.chat("free").requested_model == "m"
+            model["input_price"] = 1
+            provider.invalidate()
+            for _ in range(2):
+                with pytest.raises(ExhaustedError, match="no free model matches") as blocked:
+                    ai.chat("now paid")
+                assert not blocked.value.attempts
+    assert server.catalog_fetches == 2
+    assert server.models_called == ["m"]
 
 
 def test_stale_catalog_retries_after_failed_refresh_finishes(clock, monkeypatch):
