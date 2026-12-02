@@ -230,6 +230,34 @@ def test_stale_catalog_retries_after_failed_refresh_finishes(clock, monkeypatch,
     assert reads == [start, start + 601, start + 682]
 
 
+@pytest.mark.parametrize("new_ttl", [0, 700])
+def test_chat_honors_a_ttl_change_after_catalog_fallback(clock, monkeypatch, new_ttl):
+    monkeypatch.setattr(_catalog_mixin, "time", SimpleNamespace(monotonic=clock))
+    reads = []
+
+    def catalog(request):
+        assert request.method == "GET"  # the model is paid by the time chat is called
+        reads.append(request.url.path)
+        if len(reads) == 2:
+            return httpx.Response(503)
+        price = 0 if len(reads) == 1 else 1
+        return httpx.Response(200, json={"data": [{"id": "m", "input_price": price, "output_price": 0}]})
+
+    with httpx.Client(transport=httpx.MockTransport(catalog)) as http:
+        provider = Requesty(api_key="k", http_client=http, catalog_ttl=600)
+        with FreeAI(provider, max_wait=0) as ai:
+            assert [m.id for m in ai.models()] == ["m"]
+            assert [m.id for m in ai.models(refresh=True)] == ["m"]
+            provider.catalog_ttl = new_ttl
+            if new_ttl == 700:
+                clock.now += 160  # 60 seconds from the failure plus the 100-second extension
+                assert [m.id for m in ai.models()] == ["m"]
+                clock.now += 1
+            with pytest.raises(ExhaustedError, match="no free model matches"):
+                ai.chat("after the TTL changed")
+    assert reads == ["/v1/models"] * 3
+
+
 def test_list_models_copy_isolates_cache_and_snapshot_is_shared(server: FakeServer):
     provider = OpenRouter(api_key="k", http_client=server.client())
     first = provider.list_models()
