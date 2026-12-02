@@ -713,6 +713,21 @@ def test_sqlite_full_preserves_the_write_error_and_rolls_back(tmp_path):
             assert tx["next"] == 2
 
 
+def test_sqlite_json_error_rolls_back_and_releases_writer(tmp_path):
+    path = tmp_path / "state.db"
+    with closing(SQLiteStore(path)) as store, closing(SQLiteStore(path, timeout=0)) as peer:
+        with store.transaction() as tx:
+            tx["previous"] = 1
+        with pytest.raises(TypeError, match="not JSON serializable"), store.transaction() as tx:
+            del tx["previous"]
+            tx["invalid"] = object()
+        with peer.transaction() as tx:
+            assert dict(tx) == {"previous": 1}
+            tx["next"] = 2
+        with store.transaction() as tx:
+            assert tx["next"] == 2
+
+
 def test_sqlite_flush_stores_compact_json(tmp_path):
     store = SQLiteStore(tmp_path / "compact.db")
     try:
