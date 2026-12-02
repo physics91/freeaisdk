@@ -47,6 +47,12 @@ def _discovery_pool(jobs: int) -> ThreadPoolExecutor:
     return ThreadPoolExecutor(max_workers=workers)
 
 
+def _release_unstarted_text(items: list[Messages], first: int | None) -> None:
+    """Drop queued text from an abort traceback without finalizing caller-defined objects."""
+    if first is not None and first < len(items) and all(type(item) is str for item in items):
+        del items[first:]
+
+
 def _close_after_failure(providers: Iterator[Provider], first: Exception) -> None:
     """Close remaining providers without replacing the original close error."""
     while True:
@@ -501,6 +507,12 @@ class FreeAI(_ClientBase):
                     future.cancel()
                 if self._wakeups is not None:
                     self._wakeups.wake_all()
+                # After stop, only a worker already inside the lock can still claim an index.
+                if not index_lock.locked():
+                    try:  # noqa: SIM105 - avoid allocating a context manager during memory pressure
+                        _release_unstarted_text(items, next(indices, None))
+                    except MemoryError:
+                        pass  # preserve the batch failure if releasing the slice needs memory
                 raise
         items.clear()  # a returned error's traceback can keep the worker's input list alive
         try:

@@ -200,6 +200,46 @@ def test_batch_stops_and_wakes_what_is_waiting_on_any_other_error(clock, monkeyp
         ai.batch(["a"], stream=True)  # a bad argument is no per-prompt failure
 
 
+def test_batch_abort_preserves_an_input_a_worker_is_claiming(server, monkeypatch):
+    import freeai.client as client
+
+    claiming = threading.Event()
+    shutdown = threading.Event()
+    failure = RuntimeError("stop while another worker is claiming an input")
+    claimed = []
+
+    def gated_indices(indices):
+        for position, index in enumerate(indices):
+            if position == 1:
+                claiming.set()
+                assert shutdown.wait(5)
+            yield index
+
+    class Pool(client.ThreadPoolExecutor):
+        def __exit__(self, *args):
+            shutdown.set()
+            return super().__exit__(*args)
+
+    def stop(index, result):
+        assert index == 0 and result.text == "FIRST" and claiming.wait(5)
+        raise failure
+
+    monkeypatch.setattr(client, "ThreadPoolExecutor", Pool)
+    monkeypatch.setattr(client, "iter", gated_indices, raising=False)
+    with FreeAI(provider(server.on("m1", echo))) as ai:
+        request = ai._request
+
+        def observe(prompt, *args):
+            claimed.append(prompt)
+            return request(prompt, *args)
+
+        monkeypatch.setattr(ai, "_request", observe)
+        with pytest.raises(RuntimeError) as caught:
+            ai.batch(["first", "second", "queued"], concurrency=2, on_result=stop)
+    assert caught.value is failure and claimed == ["first", "second"]
+    assert server.models_called == ["m1"]
+
+
 def test_interrupted_batch_submission_wakes_started_requests(clock, monkeypatch):
     import freeai.client as client
 

@@ -11,7 +11,14 @@ from typing import Any, Self, Unpack, cast
 
 from ._core import Messages, Plan, Request, RouterOptions, Wait
 from ._messages import _StreamOutput
-from .client import _POLL_SECONDS, _ClientBase, _discard_waiter, _finish_stream_attempt, _read_version
+from .client import (
+    _POLL_SECONDS,
+    _ClientBase,
+    _discard_waiter,
+    _finish_stream_attempt,
+    _read_version,
+    _release_unstarted_text,
+)
 from .errors import FailureKind, FreeAIError, OutputLimitError, ProviderFailure, StreamInterrupted
 from .providers import Provider
 from .types import CatalogDrift, ChatResponse, ModelInfo, StreamChunk
@@ -266,10 +273,8 @@ class AsyncFreeAI(_ClientBase):
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
-            try:
-                first_unattempted = last_attempted + 1
-                if first_unattempted < len(items) and all(type(item) is str for item in items):
-                    del items[first_unattempted:]  # do not retain unsent text in the traceback
+            try:  # noqa: SIM105 - avoid allocating a context manager during memory pressure
+                _release_unstarted_text(items, last_attempted + 1)
             except MemoryError:
                 pass  # even deleting a list slice can need temporary storage
             raise
