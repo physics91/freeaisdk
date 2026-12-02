@@ -169,12 +169,10 @@ def parse_reset(value: str, wall: float) -> float | None:
 
 def _parse_duration(value: str) -> float | None:
     match = _DURATION.match(value)
-    if not value or not match:
+    if not value or not match or match.lastindex is None:
         return None
-    parts = {k: float(v) for k, v in match.groupdict().items() if v}
-    if not parts:
-        return None
-    return parts.get("h", 0) * 3600 + parts.get("m", 0) * 60 + parts.get("s", 0) + parts.get("ms", 0) / 1000
+    hours, minutes, seconds, millis = match.groups()
+    return float(hours or 0) * 3600 + float(minutes or 0) * 60 + float(seconds or 0) + float(millis or 0) / 1000
 
 
 def error_object(body: Any) -> dict[str, Any]:
