@@ -11,7 +11,7 @@ from freeai import AsyncFreeAI, CatalogDrift, ExhaustedError, FreeAI, Groq, Open
 from freeai.providers import _catalog_mixin
 from freeai.types import ModelInfo
 
-from .conftest import FakeServer
+from .conftest import FakeServer, catalog_model
 
 
 def keys(models):
@@ -49,6 +49,23 @@ def test_discovery_requires_both_prices_to_be_confirmed_zero():
     )
     with FreeAI(OpenRouter(api_key="k", http_client=server.client())) as ai:
         assert keys(ai.models()) == ["openrouter:free:free"]
+
+
+@pytest.mark.parametrize("malformed", [{"type": "audio"}, ["image"]])
+def test_malformed_output_modality_does_not_keep_stale_free_model(malformed):
+    old = catalog_model("old:free")
+    server = FakeServer({"data": [old]})
+    with server.client() as http:
+        provider = OpenRouter(api_key="k", http_client=http)
+        with FreeAI(provider) as ai:
+            assert [m.id for m in ai.models()] == ["old:free"]
+            old["pricing"]["completion"] = "1"
+            unsupported = catalog_model("mixed:free")
+            unsupported["architecture"]["output_modalities"].append(malformed)
+            server.catalog["data"].extend([unsupported, catalog_model("ready:free", outputs=("text", "text"))])
+            provider.invalidate()
+            assert ai.chat("after refresh").requested_model == "ready:free"
+    assert server.models_called == ["ready:free"] and server.catalog_fetches == 2
 
 
 @pytest.mark.parametrize("preset", [OpenRouter, Requesty])

@@ -78,8 +78,15 @@ class OpenRouter(Provider):
         raw_architecture = item.get("architecture")
         architecture = raw_architecture if isinstance(raw_architecture, dict) else {}
         modalities = architecture.get("output_modalities")
-        if isinstance(modalities, list) and modalities and set(modalities) != {"text"}:
-            return None  # audio/image generators are not chat models
+        if isinstance(modalities, list) and modalities:
+            try:
+                if set(modalities) != {"text"}:
+                    return None  # audio/image generators are not chat models
+            except TypeError:
+                # A nested JSON value rules out this model without invalidating the catalog.
+                if type(modalities) is list and any(type(m) is dict or type(m) is list for m in modalities):
+                    return None
+                raise
         expires = item.get("expiration_date")
         if isinstance(expires, str) and expires < today:
             return None
