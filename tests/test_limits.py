@@ -290,6 +290,18 @@ def _kong(remaining: int, reset: int, limit: int = 2) -> dict[str, str]:
     }
 
 
+def test_negative_kong_limit_falls_back_to_reported_request_window(server, clock):
+    headers = _kong(0, 42, limit=-1)
+    headers.update({"x-ratelimit-limit-requests-minute": "1", "x-ratelimit-remaining-requests-minute": "0"})
+    server.on("m", ok(model="m", headers=headers))
+    with make(server, clock, OVH(models=["m"], http_client=server.client())) as ai:
+        assert ai.chat("hi").text == "hello"
+        with pytest.raises(ExhaustedError) as info:
+            ai.chat("hi")
+    assert info.value.next_available_in == pytest.approx(60 + EDGE_MARGIN)
+    assert len(server.calls) == 1
+
+
 def _ovh_plans(server: FakeServer, clock: FakeClock):
     ovh = OVH(http_client=server.client())
     model = ovh.list_models()[0].id

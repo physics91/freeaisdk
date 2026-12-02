@@ -318,7 +318,7 @@ class OVH(Provider):
         limit = _number(found.get("x-ratelimit-limit-minute", ""))
         remaining = _number(found.get("x-ratelimit-remaining-minute", ""))
         reset = _number(found.get("ratelimit-reset", ""))
-        if not limit or remaining is None or reset is None:
+        if limit is None or limit <= 0 or remaining is None or reset is None:
             return super().rate_snapshots(headers)
         return [RateSnapshot("minute", "requests", limit, max(0.0, remaining), self.header_scope, reset, rolling=False)]
 
