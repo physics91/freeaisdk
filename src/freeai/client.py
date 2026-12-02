@@ -41,6 +41,12 @@ _NO_COST = Cost(0.0, 0.0)  # listing models reserves nothing
 _POLL_SECONDS = 0.25
 
 
+def _discovery_pool(jobs: int) -> ThreadPoolExecutor:
+    """Bound the threads used for parallel catalog and quota reads."""
+    workers = min(jobs, 32, (os.cpu_count() or 1) + 4)
+    return ThreadPoolExecutor(max_workers=workers)
+
+
 def _finish_stream_attempt(
     plan: Plan, target: ModelInfo, started: float, output: _StreamOutput, router: Router
 ) -> bool:
@@ -571,8 +577,7 @@ class FreeAI(_ClientBase):
         # Warm catalogs stay sequential (no thread hop). Cold multi-provider fetches match async gather.
         if len(providers) <= 1 or not any(provider.catalog_may_fetch() for provider in providers):
             return self._pools_from((provider, self._snapshot(provider)) for provider in providers)
-        workers = min(len(providers), 32, (os.cpu_count() or 1) + 4)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
+        with _discovery_pool(len(providers)) as pool:
             results = list(pool.map(self._snapshot, providers))
         return self._pools_from(zip(providers, results, strict=True))
 
@@ -590,8 +595,7 @@ class FreeAI(_ClientBase):
         # Overlap account-quota HTTP with catalog discovery on the first plan.
         early = router.claim_warmups(p.name for p in self.providers if p.quota_may_fetch())
         if early:
-            workers = min(1 + len(early), 32, (os.cpu_count() or 1) + 4)
-            with ThreadPoolExecutor(max_workers=workers) as pool:
+            with _discovery_pool(1 + len(early)) as pool:
                 pools_future = pool.submit(self._pools)
                 snapshots = list(pool.map(lambda provider: provider.refresh_quota(), early))
                 pools = pools_future.result()
@@ -609,8 +613,7 @@ class FreeAI(_ClientBase):
         if len(warmups) <= 1 or not any(provider.quota_may_fetch() for provider in warmups):
             snapshots = [provider.refresh_quota() for provider in warmups]
         else:
-            workers = min(len(warmups), 32, (os.cpu_count() or 1) + 4)
-            with ThreadPoolExecutor(max_workers=workers) as pool:
+            with _discovery_pool(len(warmups)) as pool:
                 snapshots = list(pool.map(lambda provider: provider.refresh_quota(), warmups))
         self._router.observe_many(
             (provider.name, "*", snaps) for provider, snaps in zip(warmups, snapshots, strict=True)
