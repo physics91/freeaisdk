@@ -160,6 +160,13 @@ class _StreamOutput:
             self.emitted.append(chunk.text)
         return chunk
 
+    def take_partial_text(self) -> str:
+        """Keep the joined reply, not its individual strings, in an interruption traceback."""
+        partial = "".join(self.emitted)
+        if all(type(part) is str for part in self.emitted):  # preserve custom chunk lifetimes
+            self.emitted.clear()
+        return partial
+
 
 def _normalize_messages(messages: Messages, system: str | None) -> list[Message]:
     if isinstance(messages, str):

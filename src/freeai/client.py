@@ -621,7 +621,7 @@ class FreeAI(_ClientBase):
                 if plan.failed(target, failure, started, usage=output.usage):
                     router.observe(provider.name, "*", provider.refresh_quota())
                 if output.delivered:
-                    raise StreamInterrupted(failure, "".join(output.emitted), plan.attempts) from failure
+                    raise StreamInterrupted(failure, output.take_partial_text(), plan.attempts) from failure
                 continue
             except BaseException:
                 plan.release(target)  # includes GeneratorExit when the caller stops iterating
