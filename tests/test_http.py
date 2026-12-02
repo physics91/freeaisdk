@@ -24,6 +24,8 @@ NOW = 1_700_000_000.0
         ({"x-ratelimit-reset": "3"}, {}, 3.0),  # relative s
         ({}, {"metadata": {"headers": {"X-RateLimit-Reset": str(int((NOW + 60) * 1000))}}}, 60.0),  # OpenRouter body
         ({}, {"details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "40s"}]}, 40.0),
+        ({}, {"details": 7, "message": "retry after 11 seconds"}, 11.0),
+        ({}, {"details": 0.5, "message": "Please retry in 2s."}, 2.0),
         ({}, {"message": "Please retry in 40.15s."}, 40.15),
         ({}, {"message": "Please try again in 2m59.56s. Visit ..."}, 179.56),
         ({}, {"message": "retry after 30 seconds"}, 30.0),
@@ -216,6 +218,7 @@ def test_gemini_quota_details_and_project_errors():
                 "status": "RESOURCE_EXHAUSTED",
                 "message": "quota",
                 "details": [
+                    {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": True},
                     {
                         "@type": "type.googleapis.com/google.rpc.QuotaFailure",
                         "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}],

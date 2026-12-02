@@ -15,7 +15,7 @@ import time
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from functools import lru_cache
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -100,9 +100,12 @@ def embedded_header_names(error: Mapping[str, Any]) -> set[str]:
     return {name.lower() for name in (_embedded_headers(error) or ())}
 
 
-def _rpc_items(value: Iterable[Any]) -> Iterable[Any]:
-    """A plain diagnostic string cannot contain structured RPC entries."""
-    return () if type(value) is str else value
+def _rpc_items(value: object) -> Iterable[Any]:
+    """JSON scalars cannot contain structured RPC entries."""
+    kind = type(value)
+    if value is None or kind is str or kind is int or kind is float or kind is bool:
+        return ()
+    return cast("Iterable[Any]", value)
 
 
 def _body_delay(error: Mapping[str, Any]) -> float | None:
