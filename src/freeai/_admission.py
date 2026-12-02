@@ -279,7 +279,7 @@ class Admission:
             raw = tx.get(_learned_key(sid), [])
             entries = raw if isinstance(raw, list) else []
         for entry in entries:
-            if not isinstance(entry, Mapping):
+            if type(entry) is not dict and not isinstance(entry, Mapping):
                 continue
             if entry.get("model") not in (None, model_id):
                 continue
