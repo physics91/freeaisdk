@@ -4,8 +4,9 @@ import asyncio
 import json
 import logging
 import threading
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, redirect_stdout
 from http.client import HTTPConnection
+from io import StringIO
 
 import httpx
 import pytest
@@ -477,6 +478,35 @@ def test_cli_errors_without_network(monkeypatch, capsys):
     assert "without a token" in capsys.readouterr().err
     assert main(["models"]) == 0
     assert "groq:openai/gpt-oss-120b" in capsys.readouterr().out
+
+
+def test_cli_stream_flushes_visible_text_as_it_arrives(server, monkeypatch):
+    class Output(StringIO):
+        flushed = None
+
+        def flush(self):
+            self.flushed = self.getvalue()
+
+    out = Output()
+
+    def frame(event):
+        return f"data: {json.dumps(event)}\n\n".encode()
+
+    def chunks():
+        yield frame({"choices": [{"delta": {"reasoning": "private"}}]})
+        assert out.getvalue() == "" and out.flushed is None
+        yield frame(delta("first"))
+        assert out.flushed == "first"
+        yield frame(delta(" second", finish="stop"))
+        assert out.flushed == "first second"
+        yield b"data: [DONE]\n\n"
+
+    server.on("m1", httpx.Response(200, content=chunks(), headers={"content-type": "text/event-stream"}))
+    monkeypatch.setattr(FreeAI, "from_env", lambda **kw: FreeAI(plain(server, ["m1"])))
+    with redirect_stdout(out):
+        assert main(["chat", "hi", "--stream"]) == 0
+    assert out.getvalue() == "first second\n"
+    assert server.models_called == ["m1"]
 
 
 def test_cli_max_tokens_zero_is_forwarded(monkeypatch, capsys):
