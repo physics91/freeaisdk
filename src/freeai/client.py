@@ -41,6 +41,26 @@ _NO_COST = Cost(0.0, 0.0)  # listing models reserves nothing
 _POLL_SECONDS = 0.25
 
 
+def _finish_stream_attempt(
+    plan: Plan, target: ModelInfo, started: float, output: _StreamOutput, router: Router
+) -> bool:
+    """Settle a normally exhausted stream. Return False to try the next model."""
+    if not output.answered and output.finish_reason == "length":
+        limit_failure = output_limit_failure(target)
+        plan.failed(target, limit_failure, started, usage=output.usage)
+        raise OutputLimitError(limit_failure.message, plan.attempts) from None
+    # Match chat EMPTY: reasoning-only (or other non-answer) streams fail over too.
+    if not output.answered and router.retry_on_empty:
+        plan.failed(target, empty_stream(target), started, usage=output.usage)
+        return False
+    try:
+        plan.succeeded(target, started, usage=output.usage, served_model=output.served)
+    except Exception:
+        output.release_text()  # don't retain the delivered reply in a settlement traceback
+        raise
+    return True
+
+
 def _read_version(version: Callable[[], int] | None) -> int | None:
     if version is None:
         return None
@@ -638,20 +658,8 @@ class FreeAI(_ClientBase):
             except BaseException:
                 plan.release(target)  # includes GeneratorExit when the caller stops iterating
                 raise
-            if not output.answered and output.finish_reason == "length":
-                limit_failure = output_limit_failure(target)
-                plan.failed(target, limit_failure, started, usage=output.usage)
-                raise OutputLimitError(limit_failure.message, plan.attempts) from None
-            # Match chat EMPTY: reasoning-only (or other non-answer) streams fail over too.
-            if not output.answered and router.retry_on_empty:
-                plan.failed(target, empty_stream(target), started, usage=output.usage)
-                continue
-            try:
-                plan.succeeded(target, started, usage=output.usage, served_model=output.served)
-            except Exception:
-                output.release_text()  # don't retain the delivered reply in a settlement traceback
-                raise
-            return
+            if _finish_stream_attempt(plan, target, started, output, router):
+                return
 
 
 _default: FreeAI | None = None

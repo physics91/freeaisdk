@@ -9,17 +9,9 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Seque
 from contextlib import aclosing
 from typing import Any, Self, Unpack, cast
 
-from ._core import (
-    Messages,
-    Plan,
-    Request,
-    RouterOptions,
-    Wait,
-    empty_stream,
-    output_limit_failure,
-)
+from ._core import Messages, Plan, Request, RouterOptions, Wait
 from ._messages import _StreamOutput
-from .client import _NO_COST, _POLL_SECONDS, _ClientBase, _discard_waiter, _read_version
+from .client import _NO_COST, _POLL_SECONDS, _ClientBase, _discard_waiter, _finish_stream_attempt, _read_version
 from .errors import FailureKind, FreeAIError, OutputLimitError, ProviderFailure, StreamInterrupted
 from .providers import Provider
 from .types import CatalogDrift, ChatResponse, ModelInfo, Requirements, StreamChunk
@@ -392,17 +384,5 @@ class AsyncFreeAI(_ClientBase):
             except BaseException:
                 plan.release(target)
                 raise
-            if not output.answered and output.finish_reason == "length":
-                limit_failure = output_limit_failure(target)
-                plan.failed(target, limit_failure, started, usage=output.usage)
-                raise OutputLimitError(limit_failure.message, plan.attempts) from None
-            # Match chat EMPTY: reasoning-only (or other non-answer) streams fail over too.
-            if not output.answered and router.retry_on_empty:
-                plan.failed(target, empty_stream(target), started, usage=output.usage)
-                continue
-            try:
-                plan.succeeded(target, started, usage=output.usage, served_model=output.served)
-            except Exception:
-                output.release_text()
-                raise
-            return
+            if _finish_stream_attempt(plan, target, started, output, router):
+                return
