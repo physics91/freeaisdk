@@ -208,7 +208,8 @@ class Admission:
     def _claim(self, found: _Ready, reservation: Reservation) -> None:
         """Take the candidate's concurrency slot and its probes. The caller holds the lock."""
         provider = found.provider
-        self._limit_probes.update(key for key, _ in reservation.probed)
+        if reservation.probed:
+            self._limit_probes.update(key for key, _ in reservation.probed)
         self._inflight[provider.name] = self._inflight.get(provider.name, 0) + 1
         claimed = frozenset(found.probes)
         self._probe_claims[_model_key(provider.state_id, found.model.id)] = claimed
@@ -322,7 +323,8 @@ class Admission:
         provider = self._by_name[model.provider]
         sid = provider.state_id
         with self._lock:
-            self._limit_probes.difference_update(key for key, _ in probed)
+            if probed:
+                self._limit_probes.difference_update(key for key, _ in probed)
             count = self._inflight.get(provider.name, 0)
             if count > 0:
                 self._inflight[provider.name] = count - 1
