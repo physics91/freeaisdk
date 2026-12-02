@@ -3,6 +3,7 @@
 import asyncio
 from typing import Any
 
+import httpx
 import pytest
 
 from freeai import AsyncFreeAI, ExhaustedError, FailureKind, OpenRouter, Provider, StreamInterrupted
@@ -116,6 +117,41 @@ def test_async_catalog_single_flight_shares_cold_discover():
     results = run(main())
     assert fetches == 1
     assert results == [(ModelInfo("p", "m"),)] * callers
+
+
+def test_cancelling_a_catalog_waiter_preserves_the_fetch_and_cache():
+    async def main():
+        fetching, joined, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        reads = []
+
+        async def catalog(request):
+            reads.append((request.method, request.url.path))
+            fetching.set()
+            await release.wait()
+            return httpx.Response(200, json={"data": [{"id": "fresh"}]})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(catalog)) as http:
+            provider = Provider("p", "https://p.example", keyless=True, async_http_client=http)
+
+            async def join():
+                joined.set()
+                return await provider.alist_models()
+
+            async with asyncio.TaskGroup() as tasks:
+                leader = tasks.create_task(provider.alist_models())
+                await fetching.wait()
+                follower = tasks.create_task(join())
+                try:
+                    await joined.wait()
+                    follower.cancel()
+                    await asyncio.wait({follower})
+                    assert follower.cancelled() and not leader.done()
+                finally:
+                    release.set()
+            assert leader.result() == await provider.alist_models() == [ModelInfo("p", "fresh")]
+            assert reads == [("GET", "/models")]
+
+    run(asyncio.wait_for(main(), timeout=5))
 
 
 def test_async_warmups_refresh_quota_in_parallel():
