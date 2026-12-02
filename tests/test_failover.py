@@ -78,6 +78,18 @@ def test_error_inside_http_200_is_a_failure(make_ai, server):
     assert response.attempts[0].kind is FailureKind.UNAVAILABLE
 
 
+@pytest.mark.parametrize(
+    "wire_status,expected,kind", [(429, 429, FailureKind.RATE_LIMIT), (200, 502, FailureKind.UNAVAILABLE)]
+)
+def test_oversized_numeric_error_code_preserves_failover(make_ai, server, wire_status, expected, kind):
+    body = {"error": {"code": 10**309, "message": "upstream refused"}}
+    server.on(ALPHA, httpx.Response(wire_status, json=body))
+    with make_ai() as ai:
+        result = ai.chat("hi")
+    assert server.models_called == [ALPHA, BETA] and result.requested_model == BETA
+    assert (result.attempts[0].status, result.attempts[0].kind) == (expected, kind)
+
+
 def test_empty_completion_swaps_model(make_ai, server):
     server.on(ALPHA, ok(""))
     response = make_ai().chat("hi")

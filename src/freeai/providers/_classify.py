@@ -33,7 +33,7 @@ _MESSAGE_LIMIT = 500
 
 def _parse_code_int(code: Any) -> int | None:
     """Int/float/numeric-string codes; ``None`` for bools and non-numeric labels."""
-    return _as_int(code)
+    return code if type(code) is int else _as_int(code)
 
 
 def _code_key(code: Any) -> str:
