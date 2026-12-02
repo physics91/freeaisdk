@@ -408,6 +408,14 @@ class AsyncFreeAI(_ClientBase):
                 if output.delivered:
                     raise StreamInterrupted(failure, output.take_partial_text(), plan.attempts) from failure
                 continue
+            except asyncio.CancelledError:
+                plan.release(target)
+                if output.emitted:
+                    try:  # noqa: SIM105 - preserve cancellation even under memory pressure
+                        output.release_text()
+                    except MemoryError:
+                        pass
+                raise
             except BaseException:
                 plan.release(target)
                 raise

@@ -1,6 +1,8 @@
 """AsyncFreeAI shares the routing core; these run the async transport path end to end (mocked HTTP)."""
 
 import asyncio
+import gc
+import sys
 from typing import Any
 
 import httpx
@@ -122,6 +124,42 @@ def test_async_stream_and_interruption(server, clock):
     with pytest.raises(StreamInterrupted) as info:
         run(interrupted())
     assert info.value.partial_text == "partial"
+
+
+@pytest.mark.skipif(not hasattr(sys, "getrefcount"), reason="requires observable string reference counts")
+def test_cancelled_stream_does_not_retain_previously_delivered_text(server, clock):
+    sink = []
+
+    async def main():
+        waiting = asyncio.Event()
+
+        class WaitingBody(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'data: {"choices":[{"delta":{"content":"first chunk"}}]}\n\n'
+                yield b'data: {"choices":[{"delta":{"content":"last chunk"}}]}\n\n'
+                waiting.set()
+                await asyncio.Event().wait()
+
+        server.on(ALPHA, httpx.Response(200, stream=WaitingBody(), headers={"content-type": "text/event-stream"}))
+        async with make(server, clock) as ai:
+            stream = ai.stream("hi")
+            sink.append((await anext(stream)).text)
+            assert (await anext(stream)).text == "last chunk"
+            task = asyncio.create_task(anext(stream))
+            await asyncio.wait_for(waiting.wait(), 3)
+            task.cancel("stop reading")
+            with pytest.raises(asyncio.CancelledError, match="stop reading") as caught:
+                await task
+            del task
+            return caught.value
+
+    held = run(main())
+    first = sink.pop()
+    assert first == "first chunk" and server.models_called == [ALPHA]
+    before = sys.getrefcount(first)
+    del held
+    gc.collect()
+    assert sys.getrefcount(first) == before
 
 
 def test_async_validation_and_exhaustion(server, clock):
