@@ -13,6 +13,14 @@ if TYPE_CHECKING:
     from .types import Attempt
 
 
+def _note_cleanup_error(original: BaseException, action: str, cleanup: Exception) -> None:
+    """Report a secondary failure by type without masking the original exception."""
+    try:
+        original.add_note(f"{action} also failed: {type(cleanup).__name__}")
+    except Exception:
+        return  # the exception's notes or its custom add_note hook may reject the note
+
+
 class FailureKind(StrEnum):
     """Why a single attempt failed. Drives cooldown duration; :class:`Scope` drives what is benched."""
 

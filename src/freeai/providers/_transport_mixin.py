@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import Any
 
 from .._http import AsyncClient, Client, Limits, Timeout
-from ..errors import FailureKind, ProviderFailure
+from ..errors import FailureKind, ProviderFailure, _note_cleanup_error
 
 _CONNECT_TIMEOUT = 5.0
 # httpx defaults (100 connections, 20 kept alive) queue a busy provider's requests behind the pool and
@@ -76,7 +76,7 @@ class TransportMixin:
                 try:
                     self.close()
                 except Exception as cleanup_error:
-                    exc.add_note(f"Closing the synchronous client also failed: {type(cleanup_error).__name__}")
+                    _note_cleanup_error(exc, "Closing the synchronous client", cleanup_error)
                 raise
             self._ahttp = None
         self.close()

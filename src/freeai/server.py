@@ -27,7 +27,7 @@ from typing import Any
 from ._http import logger
 from .client import FreeAI
 from .compat import chunk_dict, completion_dict, model_dict, parse_model
-from .errors import ExhaustedError, FreeAIError, OutputLimitError, StreamInterrupted
+from .errors import ExhaustedError, FreeAIError, OutputLimitError, StreamInterrupted, _note_cleanup_error
 from .types import StreamChunk
 
 __all__ = ["MAX_BODY_BYTES", "ProxyServer", "serve"]
@@ -168,7 +168,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if hasattr(chunks, "close"):
                     chunks.close()
             except Exception as cleanup_error:
-                exc.add_note(f"Closing the upstream stream also failed: {type(cleanup_error).__name__}")
+                _note_cleanup_error(exc, "Closing the upstream stream", cleanup_error)
             raise
         self.close_connection = True
         try:
@@ -339,7 +339,7 @@ def serve(ai: FreeAI, *, host: str = "127.0.0.1", port: int = 8787, token: str |
             try:
                 ai.close()
             except Exception as cleanup_error:
-                exc.add_note(f"Closing the client also failed: {type(cleanup_error).__name__}")
+                _note_cleanup_error(exc, "Closing the client", cleanup_error)
             raise
         try:
             server.serve_forever()

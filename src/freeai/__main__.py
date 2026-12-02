@@ -14,7 +14,7 @@ from typing import Any
 
 from ._core import STRATEGIES
 from .client import FreeAI
-from .errors import FreeAIError
+from .errors import FreeAIError, _note_cleanup_error
 from .state import SQLiteStore
 from .types import CatalogDrift
 
@@ -129,7 +129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                                 try:
                                     chunks.close()
                                 except Exception as cleanup_error:
-                                    exc.add_note(f"Closing the stream also failed: {type(cleanup_error).__name__}")
+                                    _note_cleanup_error(exc, "Closing the stream", cleanup_error)
                                 raise
                     print()
                 else:

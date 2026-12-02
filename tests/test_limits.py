@@ -5,6 +5,7 @@ import fnmatch
 import json
 import math
 import sqlite3
+import traceback
 from contextlib import closing
 
 import httpx
@@ -1079,12 +1080,20 @@ def test_provider_http_clients_allow_many_concurrent_streams():
 
 @pytest.mark.parametrize(
     ("error", "borrowed", "sync_fails"),
-    [(OSError, False, False), (asyncio.CancelledError, False, False), (OSError, False, True), (OSError, True, False)],
+    [
+        (OSError, False, False),
+        (asyncio.CancelledError, False, False),
+        (OSError, False, True),
+        (asyncio.CancelledError, False, True),
+        (OSError, True, False),
+    ],
 )
 def test_provider_aclose_handles_async_failure(server, monkeypatch, error, borrowed, sync_fails):
     p = Provider("p", "https://p.example/v1", keyless=True, http_client=server.client() if borrowed else None)
     http, ahttp = p._client(), p._async_client()
     failure = error("async close failed")
+    if error is asyncio.CancelledError and sync_fails:
+        failure.__notes__ = ("caller note",)  # readable by traceback, not appendable
 
     async def fail_async():
         raise failure
@@ -1105,8 +1114,11 @@ def test_provider_aclose_handles_async_failure(server, monkeypatch, error, borro
         assert caught.value is failure
         assert http.is_closed == (not borrowed)
         if sync_fails:
-            assert any("ValueError" in note for note in failure.__notes__)
-            assert all("private transport details" not in note for note in failure.__notes__)
+            if error is asyncio.CancelledError:
+                assert failure.__notes__ == ("caller note",)
+            else:
+                assert failure.__notes__ == ["Closing the synchronous client also failed: ValueError"]
+            assert "private transport details" not in "".join(traceback.format_exception(failure))
     finally:
         close()
         asyncio.run(ahttp.aclose())
