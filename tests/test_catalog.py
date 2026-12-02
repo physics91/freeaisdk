@@ -352,9 +352,10 @@ def test_audit_filters_non_chat_unpinned_candidates(clock):
         "bge-m3",
         "stable-diffusion-xl-base-v10",
         "canopylabs/orpheus-v1-english",
+        "Qwen-Embedding-8B",
         "new/model-1",
     )
-    groq = Groq(api_key="k", http_client=_listing(*live))
+    groq = Groq(name="GUARD-service", api_key="k", http_client=_listing(*live))  # only model IDs are lowercased
     (drift,) = FreeAI(groq, clock=clock).audit()
     assert drift.missing == ()
     assert drift.unpinned == ("new/model-1",)
