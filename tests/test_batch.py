@@ -84,13 +84,26 @@ def test_batch_answers_everything_in_order_and_waits_for_quota(clock):
 
 
 def test_batch_keeps_input_order_with_concurrent_workers(clock):
-    server = FakeServer().on("m1", echo)
+    second_done = threading.Event()
+    seen: list[int] = []
+
+    def reply(body):
+        if body["messages"][-1]["content"] == "p0":
+            assert second_done.wait(5)
+        return echo(body)
+
+    def completed(index, result):
+        seen.append(index)
+        if index == 1:
+            second_done.set()
+
+    server = FakeServer().on("m1", reply)
     ai = FreeAI(provider(server, limits=[rpm(30)]), clock=clock, sleep=clock.sleep, max_wait=0.0)
     prompts = [f"p{i}" for i in range(90)]  # three minutes' worth
-    seen: list[int] = []
-    results = ai.batch(prompts, concurrency=8, on_result=lambda index, result: seen.append(index), max_tokens=16)
+    results = ai.batch(prompts, concurrency=8, on_result=completed, max_tokens=16)
     assert [r.text for r in results if not isinstance(r, Exception)] == [p.upper() for p in prompts]
     assert sorted(seen) == list(range(90))
+    assert seen.index(1) < seen.index(0)
     assert all(call["max_tokens"] == 16 for call in server.calls)
     assert leftovers(ai) == ([], 0)
     with pytest.raises(ValueError, match="concurrency"):
