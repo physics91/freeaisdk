@@ -137,6 +137,16 @@ class OrderPolicy:
         if self.strategy != "quota":
             return None
         patterns = request.models or request.prefer or self.prefer
+        if (
+            type(patterns) is tuple
+            and not patterns
+            and type(ordered) is list
+            and all(
+                type(m) is ModelInfo and m.is_router is False and type(m.id) is str and type(m.provider) is str
+                for m in reversed(ordered)
+            )
+        ):
+            return {}  # Missing keys share one tier; unlike None, this keeps quota scoring enabled.
         literals = None
         if request.models and (type(ordered) is list or type(ordered) is tuple):
             needed = _literal_threshold(request.models)
