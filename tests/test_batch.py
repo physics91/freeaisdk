@@ -147,18 +147,41 @@ def test_retaining_batch_error_does_not_retain_successful_inputs_or_responses(cl
     assert len(responses) == 2 and all(ref() is None for ref in responses)
 
 
-def test_batch_stops_and_wakes_what_is_waiting_on_any_other_error(clock):
+def test_batch_stops_and_wakes_what_is_waiting_on_any_other_error(clock, monkeypatch):
     server = FakeServer()
-    ai = FreeAI(provider(server, limits=[rpm(1)]), clock=clock)  # real sleeps: two requests wait 61 s
+    ai = FreeAI(provider(server, limits=[rpm(1)]), clock=clock)
+    wakeups = ai._wakeups
+    registered = threading.Condition(wakeups._lock)
+    real_sleep = wakeups._sleep
+    sleeping: list[threading.Event] = []
+    failure = RuntimeError("stop here")
 
-    def boom(index: int, result: object) -> None:
-        raise RuntimeError("stop here")
+    def wait_for_signal(event, delay, version):
+        with registered:
+            registered.notify()
+        if not real_sleep(event, min(delay, 5), version):
+            raise TimeoutError("batch left a worker asleep")
+        return True
 
-    started = time.monotonic()
-    with pytest.raises(RuntimeError, match="stop here"):
+    def queued_pair():
+        group = wakeups._waiting.get(frozenset({"p:m1"}), ())
+        events = [slot.event for slot in group if slot.alive and not slot.event.is_set()]
+        return events if len(events) == 2 else None
+
+    def boom(index, result):
+        assert result.text == "hello"
+        with registered:
+            pair = registered.wait_for(queued_pair, timeout=4)
+            assert pair is not None
+            sleeping.extend(pair)
+        raise failure
+
+    monkeypatch.setattr(wakeups, "_sleep", wait_for_signal)
+    with pytest.raises(RuntimeError) as exc:
         ai.batch(["a", "b", "c"], concurrency=3, on_result=boom)
-    assert time.monotonic() - started < 10  # they were woken instead of sleeping it out
-    assert len(server.calls) == 1
+    assert exc.value is failure
+    assert len(set(sleeping)) == 2 and all(event.is_set() for event in sleeping)
+    assert not wakeups._waiting and len(server.calls) == 1
     assert leftovers(ai) == ([], 0)
 
     with pytest.raises(TypeError, match="stream"):
