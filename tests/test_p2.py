@@ -10,7 +10,7 @@ from http.client import HTTPConnection
 import httpx
 import pytest
 
-from freeai import FailureKind, FreeAI, OpenRouter, Provider
+from freeai import ExhaustedError, FailureKind, FreeAI, OpenRouter, Provider
 from freeai import server as server_module
 from freeai.__main__ import main
 from freeai.aio import AsyncFreeAI
@@ -64,7 +64,7 @@ def test_openai_facade(make_ai, server):
     assert client.models.list()["data"][0]["id"] == f"openrouter:{ALPHA}"
 
 
-def test_openai_facade_stream_close_releases_slot(clock, server):
+def test_openai_facade_stream_close_releases_slot(clock, server, monkeypatch, request):
     server.on("m1", sse(delta("x"), delta("y"), delta(finish="stop")), ok(text="second"))
     provider = Provider(
         "p",
@@ -75,10 +75,22 @@ def test_openai_facade_stream_close_releases_slot(clock, server):
         http_client=server.client(),
     )
     ai = FreeAI([provider], clock=clock, sleep=clock.sleep, max_wait=0)
+    actual_stream = ai.stream
+
+    def retain_stream(*args, **kwargs):
+        chunks = actual_stream(*args, **kwargs)
+        request.addfinalizer(chunks.close)  # Retain the iterator so GC cannot release the slot for the facade.
+        return chunks
+
+    monkeypatch.setattr(ai, "stream", retain_stream)
     stream = OpenAI(ai).chat.completions.create(messages=[{"role": "user", "content": "hi"}], stream=True)
     assert next(stream)["choices"][0]["delta"]["content"] == "x"
+    with pytest.raises(ExhaustedError):
+        ai.chat("hi")
+    assert server.models_called == ["m1"]
     stream.close()
     assert ai.chat("hi").text == "second"
+    assert server.models_called == ["m1", "m1"]
 
 
 def test_async_openai_facade_stream_aclose_releases_slot(clock, server):
