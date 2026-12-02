@@ -5,7 +5,6 @@ import gc
 import json
 import math
 import threading
-import time
 import weakref
 from typing import Any
 
@@ -386,26 +385,28 @@ def test_cli_passes_routing_options(monkeypatch, capsys):
     capsys.readouterr()
 
 
-def test_a_stop_between_the_check_and_the_wait_is_not_slept_out(clock):
-    import threading
-
-    ai = FreeAI(provider(FakeServer(), limits=[rpm(1)]), clock=clock)  # real sleeps
+@pytest.mark.parametrize("window", ["before_mark", "before_wait"])
+def test_a_stop_between_the_check_and_the_wait_is_not_slept_out(clock, monkeypatch, window):
+    server = FakeServer()
+    ai = FreeAI(provider(server, limits=[rpm(1)]), clock=clock)
     ai.chat("one")  # the next request has to wait 61 s
     stop = threading.Event()
-    mark = ai._mark
+    method = "_mark" if window == "before_mark" else "_pause"
+    original = getattr(ai, method)
 
-    def stopped_right_here() -> tuple[int, int | None]:
-        stop.set()  # what batch() does when it is stopped ...
-        assert ai._wakeups is not None
+    def stopped_right_here(*args):
+        assert not stop.is_set()
+        stop.set()
         ai._wakeups.wake_all()
-        return mark()  # ... just before this request notes where it is
+        return original(*args)
 
-    ai._mark = stopped_right_here  # type: ignore[method-assign]
+    monkeypatch.setattr(ai, method, stopped_right_here)
+    monkeypatch.setattr(ai._wakeups, "_sleep", lambda *_: pytest.fail("worker slept after the batch stopped"))
     request = ai._request("two", None, None, (), None, {})
-    started = time.monotonic()
     with pytest.raises(ExhaustedError, match="stopped"):
         ai._chat(request, None, None, math.inf, stop)
-    assert time.monotonic() - started < 5
+    assert stop.is_set() and not ai._wakeups._waiting
+    assert len(server.calls) == 1 and leftovers(ai) == ([], 0)
 
 
 @pytest.mark.parametrize("eager", [False, True])
