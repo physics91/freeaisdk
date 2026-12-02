@@ -95,6 +95,7 @@ class OrderPolicy:
         for m in pool:
             rank = ranks[m.key] if ranks is not None else _rank(m, patterns)
             groups.setdefault((m.is_router, rank), []).append(m)
+        del pool  # groups now hold every candidate
         ordered: list[ModelInfo] = []
         for key in sorted(groups):
             ordered.extend(self._arrange(groups[key], turn))
