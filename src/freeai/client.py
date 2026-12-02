@@ -249,6 +249,15 @@ class _ClientBase:
     ) -> Request:
         return self._router.prepare(messages, system, model, require, min_context, params)
 
+    def _model_list_request(
+        self, require: Iterable[str], input_modalities: Iterable[str], min_context: int | None, refresh: bool
+    ) -> Request:
+        if refresh:
+            for provider in self.providers:
+                provider.invalidate()
+        requirements = Requirements(frozenset(require), frozenset(input_modalities), min_context)
+        return Request({}, requirements, (), _NO_COST)
+
     @staticmethod
     def _abort_chat_attempt(plan: Plan, target: ModelInfo, started: float, completion: Completion | None) -> None:
         if completion is None:
@@ -544,11 +553,7 @@ class FreeAI(_ClientBase):
         refresh: bool = False,
     ) -> list[ModelInfo]:
         """Candidate models in the order a request would try them (ignoring cooldowns)."""
-        if refresh:
-            for provider in self.providers:
-                provider.invalidate()
-        requirements = Requirements(frozenset(require), frozenset(input_modalities), min_context)
-        request = Request({}, requirements, (), _NO_COST)
+        request = self._model_list_request(require, input_modalities, min_context, refresh)
         return self._router.order(request, self._pools(), turn=0)
 
     def audit(self) -> list[CatalogDrift]:

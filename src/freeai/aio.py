@@ -11,10 +11,10 @@ from typing import Any, Self, Unpack, cast
 
 from ._core import Messages, Plan, Request, RouterOptions, Wait
 from ._messages import _StreamOutput
-from .client import _NO_COST, _POLL_SECONDS, _ClientBase, _discard_waiter, _finish_stream_attempt, _read_version
+from .client import _POLL_SECONDS, _ClientBase, _discard_waiter, _finish_stream_attempt, _read_version
 from .errors import FailureKind, FreeAIError, OutputLimitError, ProviderFailure, StreamInterrupted
 from .providers import Provider
-from .types import CatalogDrift, ChatResponse, ModelInfo, Requirements, StreamChunk
+from .types import CatalogDrift, ChatResponse, ModelInfo, StreamChunk
 
 __all__ = ["AsyncFreeAI"]
 
@@ -279,11 +279,8 @@ class AsyncFreeAI(_ClientBase):
         min_context: int | None = None,
         refresh: bool = False,
     ) -> list[ModelInfo]:
-        if refresh:
-            for provider in self.providers:
-                provider.invalidate()
-        requirements = Requirements(frozenset(require), frozenset(input_modalities), min_context)
-        return self._router.order(Request({}, requirements, (), _NO_COST), await self._pools(), turn=0)
+        request = self._model_list_request(require, input_modalities, min_context, refresh)
+        return self._router.order(request, await self._pools(), turn=0)
 
     async def audit(self) -> list[CatalogDrift]:
         """Where each pinned model list differs from the platform's catalog (read-only)."""
