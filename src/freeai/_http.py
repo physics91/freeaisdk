@@ -100,8 +100,13 @@ def embedded_header_names(error: Mapping[str, Any]) -> set[str]:
     return {name.lower() for name in (_embedded_headers(error) or ())}
 
 
+def _rpc_items(value: Iterable[Any]) -> Iterable[Any]:
+    """A plain diagnostic string cannot contain structured RPC entries."""
+    return () if type(value) is str else value
+
+
 def _body_delay(error: Mapping[str, Any]) -> float | None:
-    for detail in error.get("details") or ():  # Google RPC status details (Gemini)
+    for detail in _rpc_items(error.get("details") or ()):  # Google RPC status details (Gemini)
         if isinstance(detail, dict) and str(detail.get("@type", "")).endswith("RetryInfo"):
             delay = _parse_proto_duration(detail.get("retryDelay"))
             if delay is not None:
