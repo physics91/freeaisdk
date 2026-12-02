@@ -83,6 +83,9 @@ def _is_zero(value: Any) -> bool:
         return False
     # float() checks the syntax but can round a nonzero price to zero.
     mantissa = value.lower().partition("e")[0]
+    if type(value) is str and mantissa.isascii():
+        # After float validation, anything left here is a nonzero digit.
+        return not mantissa.strip("+-0._ \t\n\r\v\f")
     return all(int(digit) == 0 for digit in mantissa if digit.isdecimal())
 
 
