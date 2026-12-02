@@ -273,25 +273,51 @@ def test_threads_wake_when_another_process_frees_quota(tmp_path):
     assert len(done) == 1 and waited < 5  # answered (by the default reply), not after ~43 s
 
 
-def test_tasks_wake_when_another_process_frees_quota(tmp_path):
+def test_tasks_wake_when_another_process_frees_quota(tmp_path, monkeypatch):
     store = SQLiteStore(tmp_path / "state.db")
     other, reader, headers_go, go_on = _other_process(store)
+    monkeypatch.setattr("freeai.aio._POLL_SECONDS", 0.01)
 
-    async def main() -> float:
-        client = httpx.AsyncClient(transport=httpx.MockTransport(FakeServer()))
-        async with AsyncFreeAI(_provider(async_http_client=client), store=store, max_wait=60) as ai:
-            waiter = asyncio.create_task(ai.chat("hi"))
-            await asyncio.sleep(0.3)
-            started = time.monotonic()
-            headers_go.set()
-            await asyncio.wait_for(waiter, 5)
-            return time.monotonic() - started
+    async def main() -> None:
+        read_version = store.version
+        polls: list[tuple[int, int]] = []
+
+        def version() -> int:
+            current = read_version()
+            if asyncio.current_task() is ai._wakeups._poller:
+                polls.append((current, ai._wakeups._changes))
+                headers_go.set()  # allow the other connection to commit after the first poll
+            return current
+
+        def on_post(body: dict) -> httpx.Response:
+            assert polls
+            initial_version, wakes = polls[0]
+            for current, count in polls:
+                assert count == wakes  # no early wake, even if quota was still unavailable
+                if current != initial_version:
+                    break
+            else:
+                pytest.fail("the waiter sent its request before observing the external commit")
+            assert ai._wakeups._changes == wakes + 1
+            assert reader.is_alive() and not go_on.is_set()
+            return ok(model="m1")
+
+        monkeypatch.setattr(store, "version", version)
+        server = FakeServer().on("m1", on_post)
+        async with (
+            server.aclient() as client,
+            AsyncFreeAI(_provider(async_http_client=client), store=store, max_wait=60) as ai,
+        ):
+            assert (await asyncio.wait_for(ai.chat("hi"), 5)).text == "hello"
+        assert len(server.calls) == 1
 
     try:
-        assert asyncio.run(main()) < 5
+        asyncio.run(main())
     finally:
+        headers_go.set()
         go_on.set()
         reader.join(5)
+        assert not reader.is_alive()
         other.close()
         store.close()
 
