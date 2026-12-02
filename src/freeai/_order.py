@@ -137,14 +137,10 @@ class OrderPolicy:
         if self.strategy != "quota":
             return None
         patterns = request.models or request.prefer or self.prefer
-        if (
-            type(patterns) is tuple
-            and not patterns
-            and type(ordered) is list
-            and all(
-                type(m) is ModelInfo and m.is_router is False and type(m.id) is str and type(m.provider) is str
-                for m in reversed(ordered)
-            )
+        unranked = type(patterns) is tuple and not patterns and type(ordered) is list
+        if unranked and all(
+            type(m) is ModelInfo and m.is_router is False and type(m.id) is str and type(m.provider) is str
+            for m in reversed(ordered)
         ):
             return {}  # Missing keys share one tier; unlike None, this keeps quota scoring enabled.
         literals = None
@@ -152,6 +148,10 @@ class OrderPolicy:
             needed = _literal_threshold(request.models)
             if needed and len(ordered) >= needed:
                 literals = _literal_ranks(request.models)
+        elif unranked:
+            router_tiers = _router_tiers(ordered)
+            if router_tiers is not None:
+                return router_tiers
         tiers: dict[str, int] = {}
         last: tuple[bool, int] | None = None
         index = -1
@@ -191,6 +191,19 @@ class OrderPolicy:
         if remaining:
             ordered.append(remaining[0][0])
         return ordered
+
+
+def _router_tiers(ordered: Sequence[ModelInfo]) -> dict[str, int] | None:
+    """Store only the router suffix; ordinary models share the missing-key tier."""
+    tiers: dict[str, int] = {}
+    for m in ordered:
+        if type(m) is not ModelInfo or type(m.id) is not str or type(m.provider) is not str:
+            return None
+        if m.is_router is True:
+            tiers[m.key] = 1
+        elif m.is_router is not False or tiers:
+            return None  # custom flag or an ordinary model after a router
+    return tiers
 
 
 def _literal_threshold(patterns: Sequence[str]) -> int:
