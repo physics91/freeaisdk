@@ -135,7 +135,7 @@ def proxy(make_ai):
 
     def start(ai=None, token=None):
         instance = ProxyServer(ai or make_ai(), ("127.0.0.1", 0), token=token)
-        threading.Thread(target=instance.serve_forever, daemon=True).start()
+        threading.Thread(target=instance.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         servers.append(instance)
         return instance
 
