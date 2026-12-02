@@ -15,6 +15,8 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any, Protocol
 
+_dump_value = json.JSONEncoder(separators=(",", ":")).encode
+
 
 class StateStore(Protocol):
     """Atomic read-modify-write access to a small key/value map.
@@ -281,5 +283,5 @@ class _SQLiteView(MutableMapping[str, Any]):
             self._conn.executemany(
                 "INSERT INTO freeai_state (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                ((key, json.dumps(self._cache[key], separators=(",", ":"))) for key in self._dirty),
+                ((key, _dump_value(self._cache[key])) for key in self._dirty),
             )
