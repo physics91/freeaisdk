@@ -5,7 +5,7 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import aclosing, closing
+from contextlib import aclosing, closing, suppress
 
 import httpx
 import pytest
@@ -443,28 +443,29 @@ def test_async_cancel_forwards_claimed_wake():
     asyncio.run(main())
 
 
-def test_async_poller_survives_transient_version_failure():
+def test_async_poller_survives_transient_version_failure(monkeypatch):
     from freeai.aio import _Wakeups
-    from freeai.client import _POLL_SECONDS
+
+    monkeypatch.setattr("freeai.aio._POLL_SECONDS", 0.001)
 
     async def main() -> None:
-        calls = {"n": 0}
+        versions = iter((1, None, 1, 2))  # mark, read failure, unchanged, external commit
 
         def version() -> int:
-            calls["n"] += 1
-            if calls["n"] >= 2:
+            current = next(versions, 2)
+            if current is None:
                 raise RuntimeError("transient")
-            return 1
+            return current
 
         wakeups = _Wakeups(version=version)
-        group = frozenset({"m1"})
-        mark = wakeups.mark()
-        task = asyncio.create_task(wakeups.wait(10.0, mark, group))
-        await asyncio.sleep(0)
-        await asyncio.sleep(_POLL_SECONDS + 0.05)
-        assert wakeups._poller is not None and not wakeups._poller.done()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        try:
+            await asyncio.wait_for(wakeups.wait(30, wakeups.mark(), frozenset({"m1"})), timeout=2)
+            assert list(versions) == []  # only version 2 should wake the waiter
+            assert not wakeups._waiting
+        finally:
+            if (poller := wakeups._poller) is not None:
+                poller.cancel()
+                with suppress(asyncio.CancelledError):
+                    await poller
 
     asyncio.run(main())
