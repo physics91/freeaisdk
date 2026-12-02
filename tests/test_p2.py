@@ -3,9 +3,9 @@
 import asyncio
 import json
 import logging
-import socket
 import threading
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
+from http.client import HTTPConnection
 
 import httpx
 import pytest
@@ -304,10 +304,10 @@ def test_proxy_rejected_token_does_not_poison_the_connection(proxy):
 def test_proxy_announces_every_connection_it_closes(proxy):
     # Without "Connection: close" a keep-alive client may reuse the socket the server is closing
     # and get "Server disconnected without sending a response" (seen on CI, timing dependent).
-    url = proxy(token="s3cret").url
+    instance = proxy(token="s3cret")
     auth = {"Authorization": "Bearer s3cret"}
     message = {"messages": [{"role": "user", "content": "hi"}]}
-    with httpx.Client(base_url=url, timeout=5) as http:
+    with httpx.Client(base_url=instance.url, timeout=5) as http:
         kept = http.get("/models", headers=auth)
         unauthorized = http.post("/chat/completions", json=message)
         no_route = http.post("/nowhere", json=message, headers=auth)
@@ -317,14 +317,12 @@ def test_proxy_announces_every_connection_it_closes(proxy):
         assert reply.status_code == status
         assert reply.headers.get("connection") == "close", status
     # A declared body over the limit is refused before it is sent (httpx will not send a short one).
-    host, port = httpx.URL(url).host, httpx.URL(url).port
-    with socket.create_connection((host, port), timeout=5) as raw:
-        raw.sendall(
-            b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer s3cret\r\n"
-            b"Content-Length: %d\r\n\r\n" % (MAX_BODY_BYTES + 1)
-        )
-        head = raw.recv(65536).split(b"\r\n\r\n", 1)[0].decode().lower()
-    assert head.startswith("http/1.1 413") and "\r\nconnection: close" in head
+    host, port = instance.server_address[:2]
+    with closing(HTTPConnection(host, port, timeout=5)) as conn:
+        conn.request("POST", "/v1/chat/completions", headers=auth | {"Content-Length": str(MAX_BODY_BYTES + 1)})
+        with conn.getresponse() as reply:
+            assert reply.version == 11 and reply.status == 413
+            assert reply.getheader("Connection", "").lower() == "close"
 
 
 def test_proxy_token_and_bind_policy(proxy, make_ai):
