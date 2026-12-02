@@ -147,6 +147,8 @@ class EventReader:
             yield event
 
     def _accept(self, items: list[Any]) -> list[dict[str, Any]]:
+        if not items:
+            return items
         events: list[dict[str, Any]] = []
         for item in items:
             if not isinstance(item, dict):
