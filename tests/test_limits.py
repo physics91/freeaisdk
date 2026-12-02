@@ -863,10 +863,13 @@ def test_corrupt_pending_rows_are_skipped():
             "short": [1.0],
             "text": "nope",
             "expired": [9.0, now - 1],
+            "oversized_amount": [10**400, now + 300],
+            "oversized_expiry": [1.0, 10**400],
+            "unknown_sent_at": [2.0, now + 300, -(10**400)],
         }
     }
-    assert _pending_total(tx, key, now) == 3.0
-    assert tx[pending_key] == {"ok": [3.0, now + 300]}
+    assert _pending_total(tx, key, now, reading_sent_at=now) == 5.0
+    assert tx[pending_key] == {"ok": [3.0, now + 300], "unknown_sent_at": [2.0, now + 300]}
 
 
 def test_corrupt_quota_and_observe_rows_are_ignored():

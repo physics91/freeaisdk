@@ -509,18 +509,21 @@ def pending_drop(tx: State, reservation: str, keys: Iterable[str]) -> None:
 def _pending_row(entry: Any) -> list[float] | None:
     """``[amount, expires_at]`` or ``[amount, expires_at, sent_at]`` from the store.
 
-    Truncated or non-numeric rows are skipped; a ``sent_at`` that is not a number is dropped, which
+    The amount and expiry must be finite floats. An unreadable ``sent_at`` is dropped, which
     reads the row like one of an older version (always added to a reading).
     """
     if not isinstance(entry, (list, tuple)) or len(entry) < 2:
         return None
     try:
         amount, expires = float(entry[0]), float(entry[1])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(amount) or not math.isfinite(expires):
         return None
-    sent = _finite_float(entry[2]) if len(entry) > 2 else None
+    try:
+        sent = _finite_float(entry[2]) if len(entry) > 2 else None
+    except OverflowError:
+        sent = None
     return [amount, expires] if sent is None else [amount, expires, sent]
 
 
