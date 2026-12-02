@@ -233,24 +233,40 @@ def test_interrupted_batch_submission_wakes_started_requests(clock, monkeypatch)
     assert len(server.calls) == 1 and leftovers(ai) == ([], 0)
 
 
-def test_async_batch_keeps_order_and_reports_failures_in_place(clock):
-    server = FakeServer().on("m1", echo)
-
+@pytest.mark.parametrize("eager", [False, True])
+def test_async_batch_keeps_order_and_reports_failures_in_place(clock, eager):
     async def sleep(seconds: float) -> None:
         clock.sleep(seconds)
 
     async def run() -> tuple[list[Any], list[int], tuple[list[str], int]]:
+        if eager:
+            asyncio.get_running_loop().set_task_factory(asyncio.eager_task_factory)
+        third_done = asyncio.Event()
         seen: list[int] = []
-        ai = AsyncFreeAI(provider(server, limits=[rpm(2)]), clock=clock, sleep=sleep, max_wait=0.0)
-        async with ai:
-            results = await ai.batch(
-                ["a", "bad", "c", "d", "e"], concurrency=2, on_result=lambda index, _: seen.append(index)
-            )
-            return results, seen, leftovers(ai)
 
-    results, seen, left = asyncio.run(run())
+        async def reply(request):
+            body = json.loads(request.content)
+            if body["messages"][-1]["content"] == "a":
+                await third_done.wait()  # the failed second request frees a slot for the third
+            return echo(body)
+
+        def completed(index, result):
+            seen.append(index)
+            if index == 2:
+                third_done.set()
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            p = Provider(
+                "p", "https://p.example/v1", api_key="k", models=["m1"], limits=[rpm(2)], async_http_client=client
+            )
+            async with AsyncFreeAI(p, clock=clock, sleep=sleep, max_wait=0.0) as ai:
+                results = await ai.batch(["a", "bad", "c", "d", "e"], concurrency=2, on_result=completed)
+                return results, seen, leftovers(ai)
+
+    results, seen, left = asyncio.run(asyncio.wait_for(run(), 5))
     assert [getattr(r, "text", type(r).__name__) for r in results] == ["A", "ExhaustedError", "C", "D", "E"]
     assert sorted(seen) == [0, 1, 2, 3, 4]
+    assert seen.index(1) < seen.index(2) < seen.index(0)
     assert clock.sleeps  # more than a minute's worth: it waited
     assert left == ([], 0)
 
