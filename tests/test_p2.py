@@ -204,7 +204,10 @@ def test_proxy_chat_models_and_stream(proxy, server):
         assert text == "stream"
 
 
-@pytest.mark.parametrize(("error", "close_fails"), [(BrokenPipeError, False), (ConnectionResetError, True)])
+@pytest.mark.parametrize(
+    ("error", "close_fails"),
+    [(BrokenPipeError, False), (ConnectionResetError, True), (TimeoutError, False), (KeyboardInterrupt, True)],
+)
 def test_proxy_releases_stream_when_headers_cannot_be_sent(server, monkeypatch, error, close_fails):
     server.on("m1", sse(delta("first")), ok("next"))
     provider = Provider(

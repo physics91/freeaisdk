@@ -162,7 +162,7 @@ class _Handler(BaseHTTPRequestHandler):
             headers |= {"X-FreeAI-Provider": chunk.provider, "X-FreeAI-Model": chunk.model}
         try:
             self._start(200, headers)
-        except (BrokenPipeError, ConnectionResetError) as exc:
+        except BaseException as exc:
             # The first upstream chunk already holds a slot even if no headers reached the client.
             try:
                 if hasattr(chunks, "close"):
