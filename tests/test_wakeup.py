@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 import time
+from contextlib import aclosing
 
 import httpx
 import pytest
@@ -62,39 +63,49 @@ def test_threads_waiting_for_quota_wake_when_headers_free_it():
 
 
 def test_tasks_waiting_for_quota_wake_when_headers_free_it():
-    async def main() -> float:
-        at_server, go_on = asyncio.Event(), asyncio.Event()
+    async def main() -> None:
+        at_server, waiting, go_on = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        pending: asyncio.Future[None] | None = None
         calls: list[int] = []
 
+        class Watching(AsyncFreeAI):
+            async def _pause(self, step, mark):
+                assert not waiting.is_set(), "the peer should wake with quota available"
+                waiting.set()
+                await super()._pause(step, mark)
+
         async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal pending
             calls.append(1)
             if len(calls) == 1:
                 at_server.set()
-                await asyncio.sleep(0.3)
+                await waiting.wait()
+                (slot,) = ai._wakeups._waiting[frozenset({"p:m1"})]
+                pending = slot.future
+                assert not pending.done()
                 return _stream_reply()
+            assert pending is not None and pending.result() is None
             return ok(model="m1")
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        async with AsyncFreeAI(_provider(async_http_client=client), max_wait=60) as ai:
+        async with Watching(_provider(async_http_client=client), max_wait=60) as ai:
 
             async def read() -> str:
-                chunks = ai.stream("hi")
-                text = (await anext(chunks)).text
-                await go_on.wait()  # held open: only its acceptance can wake the other request
-                return text + "".join([c.text async for c in chunks])
+                async with aclosing(ai.stream("hi")) as chunks:
+                    text = (await anext(chunks)).text
+                    await go_on.wait()  # held open: only its acceptance can wake the other request
+                    return text + "".join([c.text async for c in chunks])
 
-            reader = asyncio.create_task(read())
-            await asyncio.wait_for(at_server.wait(), 5)
-            started = time.monotonic()
-            await asyncio.wait_for(ai.chat("hi"), 10)
-            waited = time.monotonic() - started
-            assert not reader.done()
-            go_on.set()
-            assert await reader == "hi"
+            async with asyncio.TaskGroup() as tasks:
+                reader = tasks.create_task(read())
+                await at_server.wait()
+                assert (await ai.chat("hi")).text == "hello"
+                assert not reader.done()
+                go_on.set()
+            assert reader.result() == "hi"
         assert len(calls) == 2
-        return waited
 
-    assert asyncio.run(main()) < 5
+    asyncio.run(asyncio.wait_for(main(), timeout=5))
 
 
 USED_UP = {"x-ratelimit-limit-tokens-minute": "600", "x-ratelimit-remaining-tokens-minute": "0"}
