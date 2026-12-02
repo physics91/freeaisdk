@@ -71,7 +71,7 @@ class Plan:
         self.limit = limit
         self.deadline_at = deadline_at
         self.attempts: list[Attempt] = []
-        self._skipped: set[str] = set()
+        self._skipped: set[str] | None = None
         self._rejected_by: dict[str, int] = {}
         self._min_context = 0
         self._waited = 0.0  # time actually spent waiting; a wake-up can cut a wait short
@@ -325,6 +325,8 @@ class Plan:
         if failure.kind is FailureKind.MODEL_GONE:
             provider.invalidate()
         if failure.kind in SKIP_FOR_REQUEST:
+            if self._skipped is None:
+                self._skipped = set()
             self._skipped.add(model.key)
         if failure.kind is FailureKind.BAD_REQUEST:
             self._rejected_by[model.provider] = self._rejected_by.get(model.provider, 0) + 1
