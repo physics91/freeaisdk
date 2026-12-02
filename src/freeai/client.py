@@ -599,7 +599,7 @@ class FreeAI(_ClientBase):
                 pools_future = pool.submit(self._pools)
                 snapshots = list(pool.map(lambda provider: provider.refresh_quota(), early))
                 pools = pools_future.result()
-            router.observe_many((provider.name, "*", snaps) for provider, snaps in zip(early, snapshots, strict=True))
+            router.observe_warmups(early, snapshots)
         else:
             pools = self._pools()
         plan, warmups = self._plan_after_pools(request, pools, max_attempts, deadline, max_wait)
@@ -615,9 +615,7 @@ class FreeAI(_ClientBase):
         else:
             with _discovery_pool(len(warmups)) as pool:
                 snapshots = list(pool.map(lambda provider: provider.refresh_quota(), warmups))
-        self._router.observe_many(
-            (provider.name, "*", snaps) for provider, snaps in zip(warmups, snapshots, strict=True)
-        )
+        self._router.observe_warmups(warmups, snapshots)
 
     def _stream(
         self,

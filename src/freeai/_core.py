@@ -278,6 +278,10 @@ class Router:
         """Apply several snapshot batches in one store transaction (empty batches are skipped)."""
         self._observe.observe_many(items)
 
+    def observe_warmups(self, providers: Sequence[Provider], snapshots: Sequence[list[RateSnapshot]]) -> None:
+        """Record quota endpoint readings against each provider, in request order."""
+        self.observe_many((provider.name, "*", snaps) for provider, snaps in zip(providers, snapshots, strict=True))
+
     def _observe_tx(
         self,
         tx: State,

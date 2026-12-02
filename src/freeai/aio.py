@@ -323,7 +323,7 @@ class AsyncFreeAI(_ClientBase):
                 self._pools(),
                 asyncio.gather(*(provider.arefresh_quota() for provider in early)),
             )
-            router.observe_many((provider.name, "*", snaps) for provider, snaps in zip(early, snapshots, strict=True))
+            router.observe_warmups(early, snapshots)
         else:
             pools = await self._pools()
         plan, warmups = self._plan_after_pools(request, pools, max_attempts, deadline, max_wait)
@@ -338,9 +338,7 @@ class AsyncFreeAI(_ClientBase):
             snapshots = [await provider.arefresh_quota() for provider in warmups]
         else:
             snapshots = await asyncio.gather(*(provider.arefresh_quota() for provider in warmups))
-        self._router.observe_many(
-            (provider.name, "*", snaps) for provider, snaps in zip(warmups, snapshots, strict=True)
-        )
+        self._router.observe_warmups(warmups, snapshots)
 
     async def _stream(
         self,
