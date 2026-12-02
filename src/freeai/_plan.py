@@ -280,7 +280,6 @@ class Plan:
         router = self.router
         provider = router.provider(model)
         sid = provider.state_id
-        committed = False
         try:
             observations = [*failure.snapshots, *snapshots]
             covered = _covered(observations, self._admitted)
@@ -316,9 +315,8 @@ class Plan:
                 if failure.kind is FailureKind.UNAVAILABLE and router.retry_budget is not None:
                     router.retry_budget.on_failure()
                     self._budget_spent = not router.retry_budget.allows_retry()
-            committed = True
         except BaseException:
-            if reservation.keys and not committed:
+            if reservation.keys:
                 router._drop_pending(reservation)
             raise
         finally:
@@ -362,7 +360,6 @@ class Plan:
         router = self.router
         provider = router.provider(model)
         sid = provider.state_id
-        committed = False
         try:
             snapshots = list(snapshots)
             covered = _covered(snapshots, self._admitted)
@@ -391,9 +388,8 @@ class Plan:
                     router.health.record(f"{model.provider}:{served_model}", True, latency)  # credit the real model
                 if router.retry_budget is not None:
                     router.retry_budget.on_success()
-            committed = True
         except BaseException:
-            if reservation.keys and not committed:
+            if reservation.keys:
                 router._drop_pending(reservation)
             raise
         finally:
