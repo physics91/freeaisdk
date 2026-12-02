@@ -198,6 +198,8 @@ class Provider(CatalogMixin, TransportMixin, RequestMixin, QuotaMixin):
         code = _effective_status(error, status)
         text = error_text(error)
         kind, scope = self._verdict(code, headers, error, text)
+        if kind is not FailureKind.QUOTA_EXHAUSTED:
+            del text  # only the quota-reset fallback needs the original text while retry_hint parses the body
         hint = None
         if kind in _HINTED_KINDS or code == 503:
             hint = retry_hint(headers, error, reset_headers=self.reset_headers)
