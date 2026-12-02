@@ -5,6 +5,7 @@ import json
 import logging
 import socket
 import threading
+from contextlib import ExitStack
 
 import httpx
 import pytest
@@ -130,18 +131,15 @@ def test_async_openai_models_list(server, clock):
 
 @pytest.fixture
 def proxy(make_ai):
-    servers = []
+    with ExitStack() as cleanup:
 
-    def start(ai=None, token=None):
-        instance = ProxyServer(ai or make_ai(), ("127.0.0.1", 0), token=token)
-        threading.Thread(target=instance.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
-        servers.append(instance)
-        return instance
+        def start(ai=None, token=None):
+            instance = cleanup.enter_context(ProxyServer(ai or make_ai(), ("127.0.0.1", 0), token=token))
+            threading.Thread(target=instance.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+            cleanup.callback(instance.shutdown)
+            return instance
 
-    yield start
-    for instance in servers:
-        instance.shutdown()
-        instance.server_close()
+        yield start
 
 
 def test_proxy_chat_models_and_stream(proxy, server):
