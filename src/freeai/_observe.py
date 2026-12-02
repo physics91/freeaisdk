@@ -72,7 +72,7 @@ class Observe:
         learned_rows = raw_learned if isinstance(raw_learned, list) else []
         by_id: dict[tuple[Any, Any, Any, Any], dict[str, Any]] = {}
         for row in learned_rows:
-            if not isinstance(row, Mapping) or "amount" not in row:
+            if (type(row) is not dict and not isinstance(row, Mapping)) or "amount" not in row:
                 continue
             identity = _learned_identity(row)
             if identity is not None:
