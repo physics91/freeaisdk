@@ -106,7 +106,12 @@ class Limit:
             raise ValueError(f"whole needs a window with a fixed length, not per {self.per}")
 
     def applies_to(self, model_id: str) -> bool:
-        return self.models is None or any(rx.match(model_id) is not None for rx in _compiled_globs(self.models))
+        if self.models is None:
+            return True
+        for rx in _compiled_globs(self.models):  # noqa: SIM110 - avoid a generator per model and quota window
+            if rx.match(model_id) is not None:
+                return True
+        return False
 
     def key(self, provider: str, model_id: str) -> str:
         target = model_id if self.scope == "model" else "*"
