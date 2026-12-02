@@ -210,6 +210,6 @@ def _decode_event(data: list[str], event: str) -> Iterator[Any]:
             except json.JSONDecodeError:
                 logger.debug("skipping undecodable SSE data: %.200s", line)
         return
-    if event == "error" and isinstance(parsed, dict) and "error" not in parsed:
+    if event == "error" and (isinstance(parsed, str) or (isinstance(parsed, dict) and "error" not in parsed)):
         parsed = {"error": parsed}
     yield parsed

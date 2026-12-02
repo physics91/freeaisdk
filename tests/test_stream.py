@@ -142,6 +142,27 @@ def test_http_error_at_stream_start_fails_over(make_ai, server):
     assert server.models_called == [ALPHA, BETA]
 
 
+@pytest.mark.parametrize("partial_output", [False, True])
+def test_tagged_string_error_preserves_message(make_ai, server, partial_output):
+    preamble = f"data: {json.dumps(delta('part'))}\n\n" if partial_output else ""
+    wire = preamble + 'event: error\ndata: "backend offline"\n\n'
+    server.on(ALPHA, httpx.Response(200, text=wire, headers={"content-type": "text/event-stream"}))
+    server.on(BETA, sse(delta("backup")))
+    seen = []
+    with make_ai(on_attempt=seen.append) as ai:
+        stream = ai.stream("hi")
+        if partial_output:
+            assert next(stream).text == "part"
+            with pytest.raises(StreamInterrupted) as info:
+                next(stream)
+            assert info.value.partial_text == "part"
+        else:
+            assert "".join(chunk.text for chunk in stream) == "backup"
+    assert server.models_called == ([ALPHA] if partial_output else [ALPHA, BETA])
+    assert seen[0].kind is FailureKind.UNAVAILABLE
+    assert "backend offline" in seen[0].message
+
+
 def test_error_after_output_raises_with_partial_text(make_ai, server):
     failing = {
         "error": {"code": 502, "message": "provider crashed"},
