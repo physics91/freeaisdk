@@ -168,8 +168,9 @@ def _event_has_output(event: dict[str, Any]) -> bool:
     raw_choices = event.get("choices")
     choices = raw_choices if isinstance(raw_choices, list) else []
     choice = choices[0] if choices and isinstance(choices[0], dict) else {}
-    raw_delta = choice.get("delta") if isinstance(choice, dict) else None
-    delta = raw_delta if isinstance(raw_delta, dict) else {}
+    delta = choice.get("delta") if isinstance(choice, dict) else None
+    if not isinstance(delta, dict):
+        return False
     content = delta.get("content")
     if isinstance(content, str) and content.strip():
         return True
