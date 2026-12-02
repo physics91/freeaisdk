@@ -256,7 +256,7 @@ class Plan:
     ) -> None:
         """What a failed request says about daily and monthly limits declared as estimates.
 
-        Any failure leaves a request charged that the platform may not have counted, so the window's
+        The platform may not have counted a failed request that stays charged locally, so the window's
         count is not trusted for a probe until its next period has begun. Beyond that: if the
         request was sent beyond an estimate and the platform refused it for lack of allowance, however
         it words that, the probe was refused and the next one waits (a probe that failed another way,
@@ -330,8 +330,7 @@ class Plan:
                     )
                 else:
                     cooldown = 0.0
-                # Requests: stay charged once the platform may have counted them; undo only when the
-                # attempt never reached the platform (transport failure before any HTTP response).
+                # Keep a request charged if the platform may have counted the completion attempt.
                 cost = router.cost(provider, self.request)
                 if router.adapt_limits and failure.reached and cost.requests:
                     self._refused(tx, provider, model, failure, probed, covered, cost, now)

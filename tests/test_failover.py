@@ -11,11 +11,14 @@ from freeai import (
     FreeAI,
     Gemini,
     Groq,
+    Limit,
+    MemoryStore,
     OpenRouter,
     OutputLimitError,
     Provider,
 )
-from freeai.limits import EDGE_MARGIN
+from freeai._adapt import unsure_since
+from freeai.limits import EDGE_MARGIN, quota_used
 from freeai.providers import GROQ_FREE_MODELS
 
 from .conftest import FakeServer, error, ok
@@ -122,10 +125,22 @@ def test_invalid_key_disables_provider(make_ai, server):
 
 
 def test_missing_key_fails_without_sending(server, clock):
-    ai = FreeAI(OpenRouter(api_key="", http_client=server.client()), clock=clock, sleep=clock.sleep, max_wait=0)
-    with pytest.raises(ExhaustedError, match="missing API key"):
-        ai.chat("hi")
+    store = MemoryStore()
+    limits = [Limit(10, "day", estimate=True), Limit(100, "month", scope="provider", estimate=True)]
+    with server.client() as http:
+        provider = OpenRouter(api_key="", http_client=http, limits=limits)
+        with (
+            FreeAI(provider, store=store, clock=clock, sleep=clock.sleep, max_wait=0) as ai,
+            pytest.raises(ExhaustedError, match="missing API key") as info,
+        ):
+            ai.chat("hi")
     assert server.calls == []
+    (attempt,) = info.value.attempts
+    assert attempt.kind is FailureKind.AUTH and attempt.status is None
+    with store.transaction() as tx:
+        for limit in limits:
+            assert quota_used(tx, limit, provider.state_id, attempt.model, clock.now, provider.reset_tz) == 0
+            assert unsure_since(tx, limit.key(provider.state_id, attempt.model)) == -1
 
 
 def test_repeated_bad_request_skips_only_that_provider(make_ai, server):

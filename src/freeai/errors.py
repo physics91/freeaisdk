@@ -106,7 +106,7 @@ class ProviderFailure(FreeAIError):
         self.retry_after = retry_after
         self.scope = scope or DEFAULT_SCOPE[kind]
         self.snapshots = snapshots or []  # limit state reported alongside the failure
-        # False for transport failures before any HTTP response; local request quota is refundable.
+        # False when the completion was not sent or the transport failed before a response.
         self.reached = reached
 
 

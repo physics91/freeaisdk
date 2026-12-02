@@ -18,8 +18,8 @@ router therefore learns the size from what the platform does:
   to what had been accepted in it.
 
 An accepted probe only proves something while the local count is no higher than the platform's. A
-request that failed stays charged here although the platform may not have counted it, so after any
-failure the window is not probed until its next period has begun.
+failed request that stays charged here may not have counted on the platform. After such a failure
+the window is not probed until its next period has begun.
 
 Windows per minute and per hour are deliberately left alone, estimate or not. They are counted as
 rolling windows, and whether a request beyond one is accepted depends on how the platform counts

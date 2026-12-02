@@ -52,7 +52,7 @@ class TransportMixin:
 
     def _require_key(self) -> None:
         if not self.api_key and not self.keyless:
-            raise ProviderFailure(FailureKind.AUTH, f"{self.name}: missing API key")
+            raise ProviderFailure(FailureKind.AUTH, f"{self.name}: missing API key", reached=False)
 
     def _get_json(self, path: str) -> Any:
         response = self._client().get(f"{self.base_url}{path}", headers=self._headers())
