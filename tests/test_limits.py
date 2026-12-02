@@ -5,6 +5,7 @@ import fnmatch
 import json
 import math
 import sqlite3
+from contextlib import closing
 
 import httpx
 import pytest
@@ -619,6 +620,25 @@ def test_failure_kind_rejected_has_no_cooldown():
     from freeai import CooldownPolicy
 
     assert CooldownPolicy().duration(FailureKind.REJECTED, 3, None) == 0
+
+
+def test_sqlite_view_setup_interrupt_releases_writer(tmp_path, monkeypatch):
+    path = tmp_path / "state.db"
+    interrupted = KeyboardInterrupt()
+
+    def interrupt(conn):
+        raise interrupted
+
+    with closing(SQLiteStore(path)) as store, closing(SQLiteStore(path, timeout=0)) as peer:
+        with monkeypatch.context() as patch:
+            patch.setattr("freeai.state._SQLiteView", interrupt)
+            with pytest.raises(KeyboardInterrupt) as caught, store.transaction():
+                pytest.fail("transaction body ran after setup failed")
+            assert caught.value is interrupted
+        with peer.transaction() as tx:
+            tx["peer"] = "committed"
+        with store.transaction() as tx:
+            assert tx["peer"] == "committed"
 
 
 def test_sqlite_flush_stores_compact_json(tmp_path):

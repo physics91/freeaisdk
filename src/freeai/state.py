@@ -125,8 +125,8 @@ class SQLiteStore:
     def transaction(self) -> Iterator[MutableMapping[str, Any]]:
         conn = self._conn()
         conn.execute("BEGIN IMMEDIATE")
-        view = _SQLiteView(conn)
         try:
+            view = _SQLiteView(conn)
             yield view
             view.flush()
             conn.execute("COMMIT")
