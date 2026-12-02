@@ -86,25 +86,36 @@ def test_async_validation_and_exhaustion(server, clock):
 
 
 def test_async_catalog_single_flight_shares_cold_discover():
-    fetches = {"n": 0}
+    callers = 8
+    all_entered = asyncio.Event()
+    fetches = 0
 
     class Counting(Provider):
         def __init__(self) -> None:
             super().__init__("p", "https://example.test", api_key="k", keyless=False)
 
         async def _adiscover(self):
-            fetches["n"] += 1
-            await asyncio.sleep(0.1)
+            nonlocal fetches
+            fetches += 1
+            await all_entered.wait()
             return [ModelInfo(self.name, "m")]
 
     async def main():
         provider = Counting()
-        results = await asyncio.gather(*(provider.amodels_snapshot() for _ in range(8)))
-        return results
+        entered = 0
+
+        async def snapshot():
+            nonlocal entered
+            entered += 1
+            if entered == callers:
+                all_entered.set()
+            return await provider.amodels_snapshot()
+
+        return await asyncio.wait_for(asyncio.gather(*(snapshot() for _ in range(callers))), timeout=5)
 
     results = run(main())
-    assert fetches["n"] == 1
-    assert all(result == (ModelInfo("p", "m"),) for result in results)
+    assert fetches == 1
+    assert results == [(ModelInfo("p", "m"),)] * callers
 
 
 def test_async_warmups_refresh_quota_in_parallel():
