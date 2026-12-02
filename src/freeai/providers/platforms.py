@@ -315,7 +315,10 @@ class OVH(Provider):
         2026-11-06: 44, 43, 42 s over three requests, then 429 with ``Retry-After: 42``).
         """
         found = Headers(headers)
-        limit = _number(found.get("x-ratelimit-limit-minute", ""))
+        raw_limit = found.get("x-ratelimit-limit-minute")
+        if raw_limit is None:
+            return super().rate_snapshots(headers)
+        limit = _number(raw_limit)
         remaining = _number(found.get("x-ratelimit-remaining-minute", ""))
         reset = _number(found.get("ratelimit-reset", ""))
         if limit is None or limit <= 0 or remaining is None or reset is None:
