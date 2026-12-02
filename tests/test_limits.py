@@ -1077,6 +1077,41 @@ def test_provider_http_clients_allow_many_concurrent_streams():
         assert client.follow_redirects is False
 
 
+@pytest.mark.parametrize(
+    ("error", "borrowed", "sync_fails"),
+    [(OSError, False, False), (asyncio.CancelledError, False, False), (OSError, False, True), (OSError, True, False)],
+)
+def test_provider_aclose_handles_async_failure(server, monkeypatch, error, borrowed, sync_fails):
+    p = Provider("p", "https://p.example/v1", keyless=True, http_client=server.client() if borrowed else None)
+    http, ahttp = p._client(), p._async_client()
+    failure = error("async close failed")
+
+    async def fail_async():
+        raise failure
+
+    close = http.close
+
+    def fail_sync():
+        close()
+        raise ValueError("private transport details")
+
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(ahttp, "aclose", fail_async)
+            if sync_fails:
+                m.setattr(http, "close", fail_sync)
+            with pytest.raises(error) as caught:
+                asyncio.run(p.aclose())
+        assert caught.value is failure
+        assert http.is_closed == (not borrowed)
+        if sync_fails:
+            assert any("ValueError" in note for note in failure.__notes__)
+            assert all("private transport details" not in note for note in failure.__notes__)
+    finally:
+        close()
+        asyncio.run(ahttp.aclose())
+
+
 def test_sqlite_corrupt_json_row_raises_keyerror_and_is_deleted(tmp_path):
     import sqlite3
 

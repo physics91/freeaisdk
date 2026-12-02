@@ -70,7 +70,14 @@ class TransportMixin:
     async def aclose(self) -> None:
         ahttp = self._ahttp
         if self._owns_ahttp and ahttp is not None:
-            await ahttp.aclose()
+            try:
+                await ahttp.aclose()
+            except BaseException as exc:
+                try:
+                    self.close()
+                except Exception as cleanup_error:
+                    exc.add_note(f"Closing the synchronous client also failed: {type(cleanup_error).__name__}")
+                raise
             self._ahttp = None
         self.close()
 
