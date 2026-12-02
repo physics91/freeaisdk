@@ -139,7 +139,8 @@ class SQLiteStore:
             view.flush()
             conn.execute("COMMIT")
         except BaseException:
-            conn.execute("ROLLBACK")
+            if conn.in_transaction:  # SQLite may already have rolled back, e.g. on SQLITE_FULL.
+                conn.execute("ROLLBACK")
             raise
 
     def version(self) -> int:

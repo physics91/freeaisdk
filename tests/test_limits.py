@@ -673,6 +673,26 @@ def test_sqlite_view_setup_interrupt_releases_writer(tmp_path, monkeypatch):
             assert tx["peer"] == "committed"
 
 
+def test_sqlite_full_preserves_the_write_error_and_rolls_back(tmp_path):
+    path = tmp_path / "state.db"
+    with closing(SQLiteStore(path)) as store, closing(SQLiteStore(path, timeout=0)) as peer:
+        with store.transaction() as tx:
+            tx["previous"] = 1
+        conn = store._conn()
+        pages = conn.execute("PRAGMA page_count").fetchone()[0]
+        page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+        conn.execute(f"PRAGMA max_page_count={pages}")
+        with pytest.raises(sqlite3.OperationalError) as caught, store.transaction() as tx:
+            del tx["previous"]
+            tx["large"] = "x" * (2 * page_size)
+        assert caught.value.sqlite_errorcode == sqlite3.SQLITE_FULL
+        with peer.transaction() as tx:
+            assert dict(tx) == {"previous": 1}
+            tx["next"] = 2
+        with store.transaction() as tx:
+            assert tx["next"] == 2
+
+
 def test_sqlite_flush_stores_compact_json(tmp_path):
     store = SQLiteStore(tmp_path / "compact.db")
     try:
