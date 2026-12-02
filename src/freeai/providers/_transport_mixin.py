@@ -7,10 +7,12 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
-from .._http import AsyncClient, Client, Limits, Timeout
+from .._http import AsyncClient, Client, Limits, Response, Timeout
 from ..errors import FailureKind, ProviderFailure, _note_cleanup_error
+from ._catalog import _decode_priced_catalog, _PriceLayout
 
 _CONNECT_TIMEOUT = 5.0
+_RESPONSE_JSON = Response.json
 # httpx defaults (100 connections, 20 kept alive) queue a busy provider's requests behind the pool and
 # reconnect above 20 concurrent streams; these match the official OpenAI and Anthropic SDKs.
 CONNECTION_LIMITS = Limits(max_connections=1000, max_keepalive_connections=100)
@@ -34,6 +36,7 @@ class TransportMixin:
     _owns_ahttp: bool
     _client_lock: threading.Lock
     _headers_cached: Mapping[str, str] | None
+    _catalog_price_layout: _PriceLayout | None = None
 
     def _headers(self) -> Mapping[str, str]:
         """Stable auth/extra headers. Built once and frozen so callers cannot poison the cache."""
@@ -53,13 +56,24 @@ class TransportMixin:
 
     def _get_json(self, path: str) -> Any:
         response = self._client().get(f"{self.base_url}{path}", headers=self._headers())
-        response.raise_for_status()
-        return response.json()
+        return self._decode_get(response, path)
 
     async def _aget_json(self, path: str) -> Any:
         response = await self._async_client().get(f"{self.base_url}{path}", headers=self._headers())
+        return self._decode_get(response, path)
+
+    def _decode_get(self, response: Response, path: str) -> Any:
         response.raise_for_status()
-        return response.json()
+        decode = response.json
+        layout = self._catalog_price_layout
+        # Injected clients may supply their own no-argument decoder.
+        if (
+            layout is not None
+            and path in ("/models", "/models/user")
+            and getattr(decode, "__func__", None) is _RESPONSE_JSON
+        ):
+            return _decode_priced_catalog(decode, layout)
+        return decode()
 
     def close(self) -> None:
         http = self._http

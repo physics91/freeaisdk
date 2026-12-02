@@ -5,8 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import httpx
+import pytest
 
-from freeai import AsyncFreeAI, CatalogDrift, FreeAI, Groq, OpenRouter, Provider
+from freeai import AsyncFreeAI, CatalogDrift, FreeAI, Groq, OpenRouter, Provider, Requesty
 from freeai.providers import _catalog_mixin
 from freeai.types import ModelInfo
 
@@ -48,6 +49,35 @@ def test_discovery_requires_both_prices_to_be_confirmed_zero():
     )
     with FreeAI(OpenRouter(api_key="k", http_client=server.client())) as ai:
         assert keys(ai.models()) == ["openrouter:free:free"]
+
+
+@pytest.mark.parametrize("preset", [OpenRouter, Requesty])
+def test_catalog_does_not_round_nonzero_wire_prices_to_free(preset):
+    # Use wire bytes: a Python literal 1e-400 would already be zero when serialized.
+    body = b"""{"data":[
+        {"id":"paid:free","pricing":{"prompt":0,"completion":0,"image":1e-400},"output_price":-1e-400,"input_price":0},
+        {"id":1e-400,"pricing":{"prompt":0,"completion":0},"input_price":0,"output_price":0},
+        {"id":"zero:free","pricing":{"prompt":0.0e-500,"completion":0,"discount":1e-400},
+         "input_price":0,"output_price":-0.0e-500,"supported_parameters":[1e-400]}
+    ]}"""
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, content=body))) as http:
+        (model,) = preset(api_key="k", http_client=http).list_models()
+    assert model.id == "zero:free"
+    (metadata,) = model.supported_parameters
+    assert type(metadata) is float and metadata == 0.0
+
+
+def test_price_catalog_respects_custom_response_decoder():
+    calls = []
+
+    class CatalogResponse(httpx.Response):
+        def json(self):
+            calls.append(self.status_code)
+            return [{"id": "custom", "input_price": 0, "output_price": 0}]
+
+    with httpx.Client(transport=httpx.MockTransport(lambda _: CatalogResponse(200))) as http:
+        (model,) = Requesty(api_key="k", http_client=http).list_models()
+    assert model.id == "custom" and calls == [200]
 
 
 def test_unreadable_context_length_does_not_hide_other_free_models():

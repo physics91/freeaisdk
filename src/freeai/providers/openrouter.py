@@ -34,6 +34,7 @@ class OpenRouter(Provider):
     """
 
     tier: Tier = "free"
+    _catalog_price_layout = "pricing"
     key_env = "OPENROUTER_API_KEY"
     can_deny_training = True
 

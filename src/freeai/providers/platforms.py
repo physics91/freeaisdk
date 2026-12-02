@@ -195,6 +195,7 @@ class Requesty(Provider):
     """Requesty router, $0 plan: zero-priced models only, 200 requests/day per account."""
 
     tier: Tier = "free"
+    _catalog_price_layout = "input_output"
     key_env = "REQUESTY_API_KEY"
     default_limits = (rpd(200, scope="provider", source="requesty.ai/pricing", last_verified=_VERIFIED),)
 

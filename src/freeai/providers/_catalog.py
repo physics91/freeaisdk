@@ -3,9 +3,48 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from collections.abc import Callable, Iterable
+from typing import Any, Literal
 
 from ..types import ModelInfo
+
+_PriceLayout = Literal["pricing", "input_output"]
+
+
+def _decode_priced_catalog(decode: Callable[..., Any], layout: _PriceLayout) -> Any:
+    """Keep nonzero JSON numbers that rounded to zero exact in the fields that decide eligibility."""
+    underflow = False
+
+    def parse_number(token: str) -> float | str:
+        nonlocal underflow
+        number = float(token)
+        if number == 0 and token.lower().partition("e")[0].strip("-0."):
+            underflow = True
+            return token
+        return number
+
+    exact = decode(parse_float=parse_number)
+    if not underflow:
+        return exact
+    # Only for underflow: keep the stock decoder's types everywhere except the affected prices.
+    body = decode()
+    rows = body.get("data") if isinstance(body, dict) else body
+    if isinstance(rows, list):
+        exact_rows = exact["data"] if isinstance(exact, dict) else exact
+        for row, source in zip(rows, exact_rows, strict=True):
+            if not isinstance(row, dict):
+                continue
+            fields: Iterable[str] = ("input_price", "output_price")
+            if layout == "pricing":
+                row = row.get("pricing")
+                if not isinstance(row, dict):
+                    continue
+                source = source["pricing"]
+                fields = row
+            for key in fields:
+                if key != "discount" and isinstance(row.get(key), float) and isinstance(source[key], str):
+                    row[key] = source[key]
+    return body
 
 
 def _catalog_items(body: Any) -> list[dict[str, Any]]:
