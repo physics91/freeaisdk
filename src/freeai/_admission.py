@@ -153,7 +153,7 @@ class Admission:
                 if sid not in learned_by_sid:
                     raw_learned = tx.get(_learned_key(sid), [])
                     learned_by_sid[sid] = (
-                        [row for row in raw_learned if isinstance(row, Mapping)]
+                        [row for row in raw_learned if type(row) is dict or isinstance(row, Mapping)]
                         if isinstance(raw_learned, list)
                         else []
                     )
