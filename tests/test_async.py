@@ -279,6 +279,49 @@ def test_cancelling_a_catalog_refresh_allows_the_waiter_to_fetch_fresh_models():
     run(asyncio.wait_for(main(), timeout=5))
 
 
+@pytest.mark.parametrize("late", [False, True], ids=["initial", "after-catalog"])
+def test_cancelled_quota_read_retries_before_next_chat(late):
+    async def main():
+        started = asyncio.Event()
+        reads = []
+
+        async def quota(request):
+            assert request.method == "GET" and request.url.path == "/key"
+            reads.append(request.url.host)
+            if request.url.host == "target.example" and reads.count("target.example") == 1:
+                started.set()
+                await asyncio.Event().wait()
+            return httpx.Response(200, json={"data": {"free_model_daily_requests": {"used": 3, "limit": 3}}})
+
+        class LateQuota(OpenRouter):
+            def quota_may_fetch(self):
+                return False
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(quota)) as http:
+            preset = LateQuota if late else OpenRouter
+            target = preset("k", base_url="https://target.example", models=["m"], async_http_client=http)
+            providers = [target]
+            if late:
+                # This reading is already published when the later phase is cancelled.
+                providers.append(
+                    OpenRouter(
+                        "k", name="early", base_url="https://early.example", models=["other"], async_http_client=http
+                    )
+                )
+            async with AsyncFreeAI(providers, max_wait=0) as ai:
+                first = asyncio.create_task(ai.chat("first", model="m"))
+                await started.wait()
+                first.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await first
+                for _ in range(2):
+                    with pytest.raises(ExhaustedError, match="rate limited"):
+                        await ai.chat("next", model="m")
+            assert reads == (["early.example"] if late else []) + ["target.example"] * 2
+
+    run(asyncio.wait_for(main(), timeout=5))
+
+
 def test_async_warmups_refresh_quota_in_parallel():
     reads = asyncio.Barrier(2)
     refreshed = []

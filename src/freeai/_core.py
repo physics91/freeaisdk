@@ -248,11 +248,16 @@ class Router:
         return Plan(self, request, ordered, attempts, deadline_at, tiers=tiers, max_wait=max_wait)
 
     def claim_warmups(self, names: Iterable[str]) -> list[Provider]:
-        """Providers whose one-time quota sync has not run yet (each is returned once)."""
+        """Claim providers whose one-time quota sync has not started."""
         with self._lock:
             pending = sorted(set(names) - self._warmed)
             self._warmed.update(pending)
         return [self._by_name[name] for name in pending]
+
+    def release_warmups(self, providers: Sequence[Provider]) -> None:
+        """Let the next plan retry quota reads cancelled before their results were recorded."""
+        with self._lock:
+            self._warmed.difference_update(provider.name for provider in providers)
 
     def provider(self, model: ModelInfo) -> Provider:
         return self._by_name[model.provider]

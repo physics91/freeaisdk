@@ -348,10 +348,14 @@ class AsyncFreeAI(_ClientBase):
         # Overlap account-quota HTTP with catalog discovery on the first plan.
         early = router.claim_warmups(p.name for p in self.providers if p.quota_may_fetch())
         if early:
-            pools, snapshots = await asyncio.gather(
-                self._pools(),
-                asyncio.gather(*(provider.arefresh_quota() for provider in early)),
-            )
+            try:
+                pools, snapshots = await asyncio.gather(
+                    self._pools(),
+                    asyncio.gather(*(provider.arefresh_quota() for provider in early)),
+                )
+            except asyncio.CancelledError:
+                router.release_warmups(early)
+                raise
             router.observe_warmups(early, snapshots)
         else:
             pools = await self._pools()
@@ -363,10 +367,14 @@ class AsyncFreeAI(_ClientBase):
         """Fetch each provider's quota once; parallelize only when several may hit the network."""
         if not warmups:
             return
-        if len(warmups) <= 1 or not any(provider.quota_may_fetch() for provider in warmups):
-            snapshots = [await provider.arefresh_quota() for provider in warmups]
-        else:
-            snapshots = await asyncio.gather(*(provider.arefresh_quota() for provider in warmups))
+        try:
+            if len(warmups) <= 1 or not any(provider.quota_may_fetch() for provider in warmups):
+                snapshots = [await provider.arefresh_quota() for provider in warmups]
+            else:
+                snapshots = await asyncio.gather(*(provider.arefresh_quota() for provider in warmups))
+        except asyncio.CancelledError:
+            self._router.release_warmups(warmups)
+            raise
         self._router.observe_warmups(warmups, snapshots)
 
     async def _stream(
