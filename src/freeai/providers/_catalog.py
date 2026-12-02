@@ -89,6 +89,10 @@ def _as_int(value: Any) -> int | None:
 def _catalog_capabilities(values: Any) -> frozenset[str] | None:
     if not isinstance(values, list) or not values:
         return None  # an empty wire list means "not reported"
+    if type(values) is list and len(values) == 1:
+        sample = values[:2]  # a custom decoder may share its list
+        if len(sample) == 1 and type(sample[0]) is str and sample[0] == "text":
+            return frozenset(("text",))  # keep one "text" string across models, but give each its own set
     try:
         return frozenset(values)
     except TypeError:
