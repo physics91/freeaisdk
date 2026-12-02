@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 _dump_value = json.JSONEncoder(separators=(",", ":")).encode
+_decode_text = json.JSONDecoder().decode
 
 
 class StateStore(Protocol):
@@ -249,7 +250,7 @@ class _SQLiteView(MutableMapping[str, Any]):
             add(key)
             if key not in self._cache:
                 try:
-                    self._cache[key] = json.loads(raw)
+                    self._cache[key] = _decode_text(raw) if type(raw) is str else json.loads(raw)
                 except json.JSONDecodeError:
                     self._deleted.add(key)
                     continue
