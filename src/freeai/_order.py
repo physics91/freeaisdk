@@ -97,6 +97,14 @@ class OrderPolicy:
             rank = ranks[m.key] if ranks is not None else _rank(m, patterns)
             groups.setdefault((m.is_router, rank), []).append(m)
         del pool  # groups now hold every candidate
+        if (
+            ranks is not None
+            and len(ranks) >= 1024
+            and type(self.strategy) is str
+            and self.strategy == "health"
+            and all(type(key) is str for key in ranks)
+        ):
+            del ranks  # Free large rank maps before allocating health scores; keep custom keys alive.
         ordered: list[ModelInfo] = []
         for key in sorted(groups):
             ordered.extend(self._arrange(groups[key], turn))
