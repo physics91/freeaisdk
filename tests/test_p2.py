@@ -18,7 +18,7 @@ from freeai.aio import AsyncFreeAI
 from freeai.compat import AsyncOpenAI, OpenAI, parse_model
 from freeai.otel import attempt_attributes
 from freeai.server import MAX_BODY_BYTES, ProxyServer
-from freeai.types import Attempt
+from freeai.types import Attempt, StreamChunk
 
 from .conftest import ALPHA_MODELS, FakeServer, delta, error, ok, sse
 
@@ -507,6 +507,38 @@ def test_cli_stream_flushes_visible_text_as_it_arrives(server, monkeypatch):
         assert main(["chat", "hi", "--stream"]) == 0
     assert out.getvalue() == "first second\n"
     assert server.models_called == ["m1"]
+
+
+@pytest.mark.parametrize("close_fails", [False, True])
+def test_cli_closes_stream_before_client_when_output_fails(server, monkeypatch, close_fails):
+    events = []
+    failure = BrokenPipeError("output closed")
+
+    class Output(StringIO):
+        def flush(self):
+            raise failure
+
+    def stream():
+        try:
+            yield StreamChunk("first", "p", "m1")
+            pytest.fail("output failure must not consume the tail")
+        finally:
+            events.append("stream")
+            if close_fails:
+                raise ValueError("private cleanup details")
+
+    chunks = stream()  # A retained reference keeps GC from doing the CLI's cleanup.
+    ai = FreeAI(plain(server, ["m1"]))
+    monkeypatch.setattr(FreeAI, "from_env", lambda **kw: ai)
+    monkeypatch.setattr(ai, "stream", lambda *args, **kw: chunks)
+    monkeypatch.setattr(ai, "close", lambda: events.append("client"))
+    with redirect_stdout(Output()), pytest.raises(BrokenPipeError) as caught:
+        main(["chat", "hi", "--stream"])
+    assert caught.value is failure
+    assert events == ["stream", "client"]
+    if close_fails:
+        assert any("ValueError" in note for note in failure.__notes__)
+        assert all("private cleanup details" not in note for note in failure.__notes__)
 
 
 def test_cli_max_tokens_zero_is_forwarded(server, monkeypatch, capsys):

@@ -120,9 +120,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.max_tokens is not None:
                     params["max_tokens"] = args.max_tokens
                 if args.stream:
-                    for chunk in ai.stream(args.prompt, system=args.system, model=args.model, **params):
+                    chunks = ai.stream(args.prompt, system=args.system, model=args.model, **params)
+                    for chunk in chunks:
                         if chunk.text:
-                            print(chunk.text, end="", flush=True)
+                            try:
+                                print(chunk.text, end="", flush=True)
+                            except BaseException as exc:
+                                try:
+                                    chunks.close()
+                                except Exception as cleanup_error:
+                                    exc.add_note(f"Closing the stream also failed: {type(cleanup_error).__name__}")
+                                raise
                     print()
                 else:
                     response = ai.chat(args.prompt, system=args.system, model=args.model, **params)
