@@ -335,13 +335,41 @@ class Plan:
                 cost = router.cost(provider, self.request)
                 if router.adapt_limits and failure.reached and cost.requests:
                     self._refused(tx, provider, model, failure, probed, covered, cost, now)
-                delta = _settlement(_total_tokens(usage), cost.tokens, self._accepted)
-                output_delta = _settlement(_output_tokens(usage), cost.output_tokens, self._accepted)
+                spent = _total_tokens(usage)
+                delta = _settlement(spent, cost.tokens, self._accepted)
+                output_spent = _output_tokens(usage)
+                output_delta = _settlement(output_spent, cost.output_tokens, self._accepted)
                 limits = [lim for lim in router._limits(tx, provider, model.id) if (lim.per, lim.unit) not in covered]
-                quota_adjust(tx, limits, sid, model.id, "tokens", delta, now, provider.reset_tz)
-                quota_adjust(tx, limits, sid, model.id, "output_tokens", output_delta, now, provider.reset_tz)
+                # A pure refund cannot undo a charge in a window learned after reservation.
+                refund_keys = reservation.keys if not failure.reached and not self._accepted else None
+                token_keys = refund_keys if spent is None else None
+                output_keys = refund_keys if output_spent is None else None
+                quota_adjust(
+                    tx, limits, sid, model.id, "tokens", delta, now, provider.reset_tz, charged_keys=token_keys
+                )
+                quota_adjust(
+                    tx,
+                    limits,
+                    sid,
+                    model.id,
+                    "output_tokens",
+                    output_delta,
+                    now,
+                    provider.reset_tz,
+                    charged_keys=output_keys,
+                )
                 if not failure.reached and reservation.keys and cost.requests:
-                    quota_adjust(tx, limits, sid, model.id, "requests", -cost.requests, now, provider.reset_tz)
+                    quota_adjust(
+                        tx,
+                        limits,
+                        sid,
+                        model.id,
+                        "requests",
+                        -cost.requests,
+                        now,
+                        provider.reset_tz,
+                        charged_keys=reservation.keys,
+                    )
                 router._observe_tx(tx, provider.name, model.id, observations, sent_at)
                 if failure.scope is not Scope.REQUEST:
                     router.health.record(model.key, False, now - started)

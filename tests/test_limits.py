@@ -1648,7 +1648,8 @@ def test_clock_failure_releases_an_unsent_attempt(server, async_client, stream):
 
 
 @pytest.mark.parametrize("learned", [rpd(5), tpd(2000)], ids=["requests", "tokens"])
-def test_abort_refunds_only_windows_charged_at_reservation(server, clock, learned):
+@pytest.mark.parametrize("failure", [InterruptedError, httpx.ConnectError], ids=["abort", "transport"])
+def test_unsent_attempt_refunds_only_windows_charged_at_reservation(server, clock, learned, failure):
     store = MemoryStore()
     declared = Limit(20, "month")
     reported = {
@@ -1664,13 +1665,15 @@ def test_abort_refunds_only_windows_charged_at_reservation(server, clock, learne
         def interrupt(request):
             if json.loads(request.content)["messages"][0]["content"] == "park":
                 assert peer.chat("peer").text == "hello"  # reports a full window after this call reserved
-                raise InterruptedError("before sending")
+                raise failure("before sending")
 
         http.event_hooks["request"].append(interrupt)
         provider = Provider("p", "https://p.example/v1", api_key="k", models=["m"], limits=[declared], http_client=http)
         with make(server, clock, provider, store=store) as ai:
-            with pytest.raises(InterruptedError, match="before sending"):
-                ai.chat("park", max_tokens=4)
+            expected = InterruptedError if failure is InterruptedError else ExhaustedError
+            with pytest.raises(expected, match="before sending"):
+                ai.chat("park", max_tokens=4, max_attempts=1)
+            clock.now += 16  # the transport cooldown must not be what blocks the next request
             with store.transaction() as tx:
                 assert quota_used(tx, declared, provider.state_id, "m", clock.now, "UTC") == 1
                 assert quota_used(tx, learned, provider.state_id, "m", clock.now, "UTC") == learned.amount
