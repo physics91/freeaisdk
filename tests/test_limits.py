@@ -124,6 +124,23 @@ def test_token_window_uses_estimate_then_usage(server, clock):
     assert clock.sleeps == []
 
 
+def test_tool_history_respects_the_remaining_token_budget(server, clock):
+    call = {"id": "1", "type": "function", "function": {"name": "lookup", "arguments": "{}"}}
+    messages = [
+        {"role": "assistant", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "1", "content": "done"},
+    ]
+    tools = [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]
+    with make(server, clock, make_provider(server, models=["m1"], limits=[tpd(49)])) as ai:
+        ai.chat("warm", max_tokens=1)  # 4 tokens spent, 45 left
+        # The call history, tool definition and "done" together reserve 44 input tokens.
+        with pytest.raises(ExhaustedError):
+            ai.chat(messages, tools=tools, max_tokens=2)
+        assert server.models_called == ["m1"]
+        ai.chat(messages, tools=tools, max_tokens=1)
+        assert server.models_called == ["m1", "m1"]
+
+
 def test_groq_headers_overwrite_counters(server, clock):
     # Groq gives a daily request back per 86.4 s since the previous request; reset is 86.4 s per
     # request used. Once the count is spent, the next request waits one interval after the reading.
