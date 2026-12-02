@@ -1092,6 +1092,31 @@ def test_reservations_of_a_dead_process_expire():
     assert "p:" + key not in tx  # pruned
 
 
+@pytest.mark.parametrize("peers", [{}, {"other": [1, 1300, 1000]}], ids=["alone", "shared"])
+def test_completion_drops_its_null_reservation(server, clock, tmp_path, peers):
+    limit = rpd(5)
+    provider = make_provider(server, models=["m"], limits=[limit])
+    pending_key = "p:" + limit.key(provider.state_id, "m")
+    path = tmp_path / "state.db"
+    with closing(SQLiteStore(path)) as store, closing(SQLiteStore(path)) as peer:
+
+        def reply(_request):
+            with peer.transaction() as tx:
+                (owner,) = tx[pending_key]
+                tx[pending_key] = {owner: None, **peers}
+            return ok()
+
+        server.on("m", reply)
+        with make(server, clock, provider, store=store) as ai:
+            assert ai.chat("hi").text == "hello"
+        with peer.transaction() as tx:
+            if peers:
+                assert tx[pending_key] == peers
+            else:
+                assert pending_key not in tx
+            assert quota_used(tx, limit, provider.state_id, "m", clock.now, "UTC") == 1
+
+
 def test_corrupt_pending_map_is_replaced():
     now = 1_700_000_000.0
     key = "q:p:m:minute:requests"

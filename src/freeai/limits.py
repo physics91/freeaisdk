@@ -65,6 +65,7 @@ WHOLE_MARGIN = 0.1
 # for a connection, can exceed it; the reading is then one request short until that request answers.
 ACCEPT_MARGIN = 6.0
 _PENDING_PREFIX = "p:"  # reservations the platform has not accepted yet, keyed by quota key
+_MISSING_RESERVATION = object()
 
 
 # -- quota windows -----------------------------------------------------------------------------
@@ -515,7 +516,7 @@ def pending_drop(tx: State, reservation: str, keys: Iterable[str]) -> None:
     """Forget a reservation: the platform accepted the request, or it is over."""
     for key in keys:
         entries = _pending_entries(tx, key)
-        if entries.pop(reservation, None) is None:
+        if entries.pop(reservation, _MISSING_RESERVATION) is _MISSING_RESERVATION:
             continue
         if entries:
             tx[_PENDING_PREFIX + key] = entries
