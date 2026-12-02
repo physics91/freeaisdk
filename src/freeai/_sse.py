@@ -23,6 +23,7 @@ class SSEDecoder:
 
     def __init__(self) -> None:
         self.done = False
+        self._first_line = True
         self._data: list[str] = []
         self._event = ""
 
@@ -30,6 +31,10 @@ class SSEDecoder:
         if self.done:
             return []
         line = raw.rstrip("\r")
+        if self._first_line:
+            self._first_line = False
+            if str.startswith(line, "\ufeff"):
+                line = str.removeprefix(line, "\ufeff")
         if line == "":
             return self._dispatch()
         if line.startswith(":"):

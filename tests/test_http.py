@@ -101,6 +101,13 @@ def test_sse_tolerates_missing_blank_lines():
     assert list(iter_sse(['data: {"tail": true}'])) == [{"tail": True}]
 
 
+def test_sse_ignores_one_leading_bom():
+    lines = ['\ufeffdata: "first"', "", '\ufeffdata: "later"', "", 'data: "in\ufeffside"']
+    assert list(iter_sse(lines)) == ["first", "in\ufeffside"]
+    assert list(iter_sse(["\ufeff\ufeffdata: 1"])) == []
+    assert list(iter_sse(["", "\ufeffdata: 1"])) == []
+
+
 def kind_scope(provider, status, body, headers=None):
     failure = provider.classify(status, headers or {}, body)
     return failure.kind, failure.scope
