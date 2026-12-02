@@ -68,7 +68,10 @@ def _metadata(error: dict[str, Any]) -> dict[str, Any]:
 def _message(error: dict[str, Any], body: Any, code: int) -> str:
     message = error.get("message")
     if not isinstance(message, str) or not message:
-        message = body.strip()[:200] if isinstance(body, str) and body.strip() else f"HTTP {code}"
+        if type(body) is str:
+            message = body.strip()[:200] or f"HTTP {code}"
+        else:  # a str subclass can override strip() on either call
+            message = body.strip()[:200] if isinstance(body, str) and body.strip() else f"HTTP {code}"
     raw = _metadata(error).get("raw")
     if isinstance(raw, str) and raw:
         bounded = type(message) is str and type(raw) is str
