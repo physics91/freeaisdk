@@ -244,6 +244,41 @@ def test_cancelling_a_catalog_waiter_preserves_the_fetch_and_cache():
     run(asyncio.wait_for(main(), timeout=5))
 
 
+def test_cancelling_a_catalog_refresh_allows_the_waiter_to_fetch_fresh_models():
+    async def main():
+        refreshing, joined = asyncio.Event(), asyncio.Event()
+        reads = []
+
+        async def catalog(request):
+            reads.append((request.method, request.url.path))
+            if len(reads) == 2:
+                refreshing.set()
+                await asyncio.Event().wait()  # cancelled while the response is outstanding
+            model = "old" if len(reads) == 1 else "fresh"
+            return httpx.Response(200, json={"data": [{"id": model}]})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(catalog)) as http:
+            provider = Provider("p", "https://p.example", keyless=True, async_http_client=http)
+            assert await provider.alist_models() == [ModelInfo("p", "old")]
+            provider.invalidate()
+
+            async def join():
+                joined.set()
+                return await provider.alist_models()
+
+            async with asyncio.TaskGroup() as tasks:
+                owner = tasks.create_task(provider.alist_models())
+                await refreshing.wait()
+                waiter = tasks.create_task(join())
+                await joined.wait()
+                owner.cancel()
+            assert owner.cancelled()
+            assert waiter.result() == await provider.alist_models() == [ModelInfo("p", "fresh")]
+            assert reads == [("GET", "/models")] * 3
+
+    run(asyncio.wait_for(main(), timeout=5))
+
+
 def test_async_warmups_refresh_quota_in_parallel():
     reads = asyncio.Barrier(2)
     refreshed = []
