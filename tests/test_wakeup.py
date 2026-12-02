@@ -242,18 +242,8 @@ def test_every_group_of_waiting_tasks_wakes():
     asyncio.run(asyncio.wait_for(main(), 5))
 
 
-def _held_reader(other: FreeAI, at_server: threading.Event, go_on: threading.Event) -> threading.Thread:
-    def read() -> None:
-        chunks = other.stream("hi")
-        next(chunks)
-        go_on.wait(10)
-        for _ in chunks:
-            pass
-
-    return threading.Thread(target=read, daemon=True)
-
-
-def _other_process(store: SQLiteStore):
+@pytest.fixture
+def other_process(tmp_path):
     """A second client on the same store, run from its own thread (its own SQLite connection)."""
     at_server, headers_go, go_on = threading.Event(), threading.Event(), threading.Event()
 
@@ -263,54 +253,60 @@ def _other_process(store: SQLiteStore):
         return _stream_reply()
 
     server = FakeServer().on("m1", held, ok(model="m1"))
-    other = FreeAI(_provider(http_client=server.client()), store=store, max_wait=60)
-    reader = _held_reader(other, at_server, go_on)
-    reader.start()
-    assert at_server.wait(5)  # its reservation is in the store; its headers are held back
-    return other, reader, headers_go, go_on
+    with (
+        closing(SQLiteStore(tmp_path / "state.db")) as store,
+        server.client() as client,
+        FreeAI(_provider(http_client=client), store=store, max_wait=60) as other,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+
+        def read() -> str:
+            with closing(other.stream("hi")) as chunks:
+                text = next(chunks).text
+                assert go_on.wait(10)
+                return text + "".join(c.text for c in chunks)
+
+        reader = pool.submit(read)
+        try:
+            assert at_server.wait(5)  # its reservation is in the store; its headers are held back
+            yield store, reader, headers_go, go_on
+        finally:
+            headers_go.set()
+            go_on.set()
+            assert reader.result(timeout=5) == "hi"
 
 
-def test_threads_wake_when_another_process_frees_quota(tmp_path, monkeypatch):
-    store = SQLiteStore(tmp_path / "state.db")
-    other, reader, headers_go, go_on = _other_process(store)
+def test_threads_wake_when_another_process_frees_quota(other_process, monkeypatch):
+    store, reader, headers_go, go_on = other_process
     monkeypatch.setattr("freeai.client._POLL_SECONDS", 0.01)
     server = FakeServer()
     versions: list[int] = []
-    try:
-        with server.client() as client, FreeAI(_provider(http_client=client), store=store, max_wait=60) as ai:
-            read_version = ai._wakeups._version
-            real_sleep = ai._wakeups._sleep
+    with server.client() as client, FreeAI(_provider(http_client=client), store=store, max_wait=60) as ai:
+        read_version = ai._wakeups._version
+        real_sleep = ai._wakeups._sleep
 
-            def poll() -> int:
-                current = read_version()
-                versions.append(current)
-                headers_go.set()  # the other connection can now commit its stream headers
-                return current
+        def poll() -> int:
+            current = read_version()
+            versions.append(current)
+            headers_go.set()  # the other connection can now commit its stream headers
+            return current
 
-            def wait_for_commit(event, delay, version):
-                assert not versions
-                with monkeypatch.context() as patch:
-                    patch.setattr(ai._wakeups, "_version", poll)  # record polls, not the initial mark
-                    assert real_sleep(event, min(delay, 5), version) and event.is_set()
-                assert versions[0] == version
-                return True
+        def wait_for_commit(event, delay, version):
+            assert not versions
+            with monkeypatch.context() as patch:
+                patch.setattr(ai._wakeups, "_version", poll)  # record polls, not the initial mark
+                assert real_sleep(event, min(delay, 5), version) and event.is_set()
+            assert versions[0] == version
+            return True
 
-            monkeypatch.setattr(ai._wakeups, "_sleep", wait_for_commit)
-            assert ai.chat("hi").text == "hello"
-            assert versions and versions[-1] != versions[0]
-            assert len(server.calls) == 1 and reader.is_alive() and not go_on.is_set()
-    finally:
-        headers_go.set()
-        go_on.set()
-        reader.join(5)
-        assert not reader.is_alive()
-        other.close()
-        store.close()
+        monkeypatch.setattr(ai._wakeups, "_sleep", wait_for_commit)
+        assert ai.chat("hi").text == "hello"
+        assert versions and versions[-1] != versions[0]
+        assert len(server.calls) == 1 and not reader.done() and not go_on.is_set()
 
 
-def test_tasks_wake_when_another_process_frees_quota(tmp_path, monkeypatch):
-    store = SQLiteStore(tmp_path / "state.db")
-    other, reader, headers_go, go_on = _other_process(store)
+def test_tasks_wake_when_another_process_frees_quota(other_process, monkeypatch):
+    store, reader, headers_go, go_on = other_process
     monkeypatch.setattr("freeai.aio._POLL_SECONDS", 0.01)
 
     async def main() -> None:
@@ -334,7 +330,7 @@ def test_tasks_wake_when_another_process_frees_quota(tmp_path, monkeypatch):
             else:
                 pytest.fail("the waiter sent its request before observing the external commit")
             assert ai._wakeups._changes == wakes + 1
-            assert reader.is_alive() and not go_on.is_set()
+            assert not reader.done() and not go_on.is_set()
             return ok(model="m1")
 
         monkeypatch.setattr(store, "version", version)
@@ -346,15 +342,7 @@ def test_tasks_wake_when_another_process_frees_quota(tmp_path, monkeypatch):
             assert (await asyncio.wait_for(ai.chat("hi"), 5)).text == "hello"
         assert len(server.calls) == 1
 
-    try:
-        asyncio.run(main())
-    finally:
-        headers_go.set()
-        go_on.set()
-        reader.join(5)
-        assert not reader.is_alive()
-        other.close()
-        store.close()
+    asyncio.run(main())
 
 
 def test_max_wait_counts_the_time_actually_waited():
