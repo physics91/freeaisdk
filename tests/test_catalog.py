@@ -165,6 +165,40 @@ def test_invalidation_during_catalog_refresh_forces_another_read(pending_status)
     assert reads == ["/v1/models"] * 3
 
 
+def test_late_sync_catalog_cannot_replace_newer_async_prices():
+    model = {"id": "m", "input_price": 0, "output_price": 0}
+    server = FakeServer({"data": [model]})
+    started, release = threading.Event(), threading.Event()
+
+    def delayed(request):
+        response = server(request)  # freeze the old price before the async refresh
+        if request.method == "GET" and server.catalog_fetches == 1:
+            started.set()
+            assert release.wait(5)
+        return response
+
+    async def check():
+        async with server.aclient() as ahttp:
+            with httpx.Client(transport=httpx.MockTransport(delayed)) as http, ThreadPoolExecutor(1) as pool:
+                provider = Requesty(api_key="k", http_client=http, async_http_client=ahttp)
+                with FreeAI(provider, max_wait=0) as ai:
+                    pending = pool.submit(provider.list_models)
+                    try:
+                        assert started.wait(5)
+                        model["input_price"] = 1
+                        provider.invalidate()
+                        assert await provider.alist_models() == []
+                    finally:
+                        release.set()
+                    pending.result(timeout=5)
+                    with pytest.raises(ExhaustedError, match="no free model matches"):
+                        ai.chat("after both reads")
+
+    asyncio.run(check())
+    assert server.catalog_fetches == 2
+    assert server.models_called == []
+
+
 def test_stale_catalog_retries_after_failed_refresh_finishes(clock, monkeypatch):
     monkeypatch.setattr(_catalog_mixin, "time", SimpleNamespace(monotonic=clock))
     start = clock.now
