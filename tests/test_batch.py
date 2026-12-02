@@ -2,6 +2,7 @@
 
 import asyncio
 import gc
+import json
 import math
 import threading
 import time
@@ -286,32 +287,36 @@ def test_cancelling_an_async_batch_releases_requests_in_flight_and_waiting(clock
 
 
 def test_cancelled_requests_give_their_quota_back(clock):
-    server = FakeServer()
+    async def run() -> None:
+        both_entered = asyncio.Event()
+        calls: list[str] = []
 
-    async def stuck(request: httpx.Request) -> httpx.Response:
-        await asyncio.Event().wait()
-        raise AssertionError("unreachable")
+        async def handle(request: httpx.Request) -> httpx.Response:
+            prompt = json.loads(request.content)["messages"][-1]["content"]
+            calls.append(prompt)
+            if prompt in ("a", "b"):
+                if len(calls) == 2:
+                    both_entered.set()
+                await asyncio.Future()  # the platform has not sent either response
+            return ok(prompt.upper())
 
-    async def run() -> int:
-        slow = Provider(
-            "p",
-            "https://p.example/v1",
-            api_key="k",
-            models=["m1"],
-            limits=[rpm(2)],
-            async_http_client=httpx.AsyncClient(transport=httpx.MockTransport(stuck)),
-        )
-        async with AsyncFreeAI(slow, clock=clock, max_wait=0.0) as ai:
-            task = asyncio.create_task(ai.batch(["a", "b"], concurrency=2))
-            await asyncio.sleep(0.05)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            slow._ahttp = server.aclient()  # the platform answers again
-            results = await ai.batch(["c", "d"], concurrency=2, max_wait=0)
-            return sum(not isinstance(r, Exception) for r in results)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            p = Provider(
+                "p", "https://p.example/v1", api_key="k", models=["m1"], limits=[rpm(2)], async_http_client=client
+            )
+            async with AsyncFreeAI(p, clock=clock, max_wait=0) as ai:
+                async with asyncio.TaskGroup() as tasks:
+                    task = tasks.create_task(ai.batch(["a", "b"], concurrency=2))
+                    await both_entered.wait()
+                    task.cancel()
+                assert task.cancelled()
+                results = await ai.batch(["c", "d"], concurrency=2, max_wait=0)
+                assert [r.text for r in results if not isinstance(r, Exception)] == ["C", "D"]
+                with pytest.raises(ExhaustedError):
+                    await ai.chat("e")
+                assert sorted(calls) == ["a", "b", "c", "d"]
 
-    assert asyncio.run(run()) == 2  # nothing of the minute's two was lost to the cancelled pair
+    asyncio.run(asyncio.wait_for(run(), 5))
 
 
 def test_cli_passes_routing_options(monkeypatch, capsys):
