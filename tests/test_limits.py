@@ -622,6 +622,28 @@ def test_failure_kind_rejected_has_no_cooldown():
     assert CooldownPolicy().duration(FailureKind.REJECTED, 3, None) == 0
 
 
+def test_sqlite_schema_failure_closes_owned_connection(tmp_path, monkeypatch):
+    path = tmp_path / "state.db"
+    with closing(sqlite3.connect(path)) as setup:
+        setup.execute("CREATE TABLE existing (value TEXT)")
+        setup.execute("CREATE INDEX freeai_state ON existing(value)")
+
+    connect = sqlite3.connect
+    opened = []
+
+    def track(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", track)
+    with pytest.raises(sqlite3.OperationalError, match="index named freeai_state"):
+        SQLiteStore(path)
+    (conn,) = opened
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        conn.execute("SELECT 1")
+
+
 def test_sqlite_view_setup_interrupt_releases_writer(tmp_path, monkeypatch):
     path = tmp_path / "state.db"
     interrupted = KeyboardInterrupt()
