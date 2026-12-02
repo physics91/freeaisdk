@@ -179,10 +179,17 @@ def test_every_group_of_waiting_threads_wakes():
 
 
 def test_every_group_of_waiting_tasks_wakes():
-    async def main() -> float:
+    async def main() -> None:
         clock = FakeClock()
         at_server, headers_go, go_on = asyncio.Event(), asyncio.Event(), asyncio.Event()
         served: dict[str, int] = {}
+        pauses: asyncio.Queue[frozenset[str]] = asyncio.Queue()
+        pending: list[asyncio.Future[None]] = []
+
+        class Watching(AsyncFreeAI):
+            async def _pause(self, step, mark):
+                pauses.put_nowait(step.group)
+                await super()._pause(step, mark)
 
         async def handler(request: httpx.Request) -> httpx.Response:
             model = json.loads(request.content)["model"]
@@ -193,37 +200,42 @@ def test_every_group_of_waiting_tasks_wakes():
                 at_server.set()
                 await headers_go.wait()
                 return _stream_reply()
+            # Check before m2's own settlement can wake a group the stream headers missed.
+            assert [future.result() for future in pending] == [None, None]
             return ok(model=model)
 
-        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        async with AsyncFreeAI(_two_models(async_http_client=client), clock=clock, max_wait=120) as ai:
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client,
+            Watching(_two_models(async_http_client=client), clock=clock, max_wait=120) as ai,
+        ):
 
             async def read() -> str:
-                chunks = ai.stream("hi", model="m2")
-                text = (await anext(chunks)).text
-                await go_on.wait()
-                return text + "".join([c.text async for c in chunks])
+                async with aclosing(ai.stream("hi", model="m2")) as chunks:
+                    text = (await anext(chunks)).text
+                    await go_on.wait()
+                    return text + "".join([c.text async for c in chunks])
 
             await ai.chat("hi", model="m1")  # m1's minute is used up
-            reader = asyncio.create_task(read())
-            await asyncio.wait_for(at_server.wait(), 5)
-            first = asyncio.create_task(ai.chat("hi", model="m1"))
-            await asyncio.sleep(0.2)
-            second = asyncio.create_task(ai.chat("hi", model="m2"))
-            await asyncio.sleep(0.2)
-            started = time.monotonic()
-            headers_go.set()
-            await asyncio.wait_for(second, 5)
-            waited = time.monotonic() - started
-            assert not first.done()
-            go_on.set()
-            clock.now += 61
-            ai._router.changed()
-            await asyncio.wait_for(first, 5)
-            assert await reader == "hi"
-        return waited
+            async with asyncio.TaskGroup() as tasks:
+                reader = tasks.create_task(read())
+                await at_server.wait()
+                first = tasks.create_task(ai.chat("hi", model="m1"))
+                assert await pauses.get() == {"p:m1"}
+                second = tasks.create_task(ai.chat("hi", model="m2"))
+                assert await pauses.get() == {"p:m2"}
+                assert list(ai._wakeups._waiting) == [{"p:m1"}, {"p:m2"}]
+                for (slot,) in ai._wakeups._waiting.values():
+                    assert not slot.future.done()
+                    pending.append(slot.future)
+                headers_go.set()
+                assert (await second).text == "hello"
+                assert not first.done() and not reader.done()
+                go_on.set()
+                clock.now += 61
+                ai._router.changed()
+            assert first.result().text == "hello" and reader.result() == "hi"
 
-    assert asyncio.run(main()) < 5
+    asyncio.run(asyncio.wait_for(main(), 5))
 
 
 def _held_reader(other: FreeAI, at_server: threading.Event, go_on: threading.Event) -> threading.Thread:
