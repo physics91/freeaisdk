@@ -379,39 +379,38 @@ def test_cancelled_requests_give_their_quota_back(clock):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_cli_passes_routing_options(monkeypatch, capsys):
-    seen: dict[str, Any] = {}
+def test_cli_passes_routing_options(server, monkeypatch):
+    from_env = FreeAI.from_env
+    options = []
+    keyless = []
 
-    class _FakeAI:
-        @classmethod
-        def from_env(cls, **kwargs: Any) -> "_FakeAI":
-            seen.update(kwargs)
-            return cls()
+    def record_options(**kwargs):
+        options.append(kwargs)
+        return from_env(**kwargs)
 
-        def __enter__(self) -> "_FakeAI":
-            return self
+    with server.client() as http:
+        limits = [rpm(1, models=("slow",)), rpm(60, models=("fast",))]
+        p = Provider("p", "https://p.example", keyless=True, models=["slow", "fast"], limits=limits, http_client=http)
 
-        def __exit__(self, *exc: object) -> None:
-            return None
+        def build(tiers, include_keyless):
+            keyless.append(include_keyless)
+            return [p]
 
-        def models(self, **kwargs: Any) -> list[Any]:
-            return []
-
-    monkeypatch.setattr("freeai.__main__.FreeAI", _FakeAI)
-    assert main(["--strategy", "quota", "--max-wait", "inf", "--adapt-limits", "models"]) == 0
-    assert (seen["strategy"], seen["max_wait"], seen["adapt_limits"]) == ("quota", math.inf, True)
-    seen.clear()
-    assert main(["--strategy", "priority", "--no-adapt-limits", "models"]) == 0  # the behaviour before
-    assert (seen["strategy"], seen["adapt_limits"]) == ("priority", False)
-    seen.clear()
-    assert main(["models"]) == 0
-    assert not {"strategy", "max_wait", "adapt_limits"} & set(seen)  # defaults stay the client's
-    assert seen["include_keyless"] is None  # OVHcloud's anonymous endpoints only
-    assert main(["--keyless", "models"]) == 0 and seen["include_keyless"] is True  # Kilo's as well
-    assert main(["--no-keyless", "models"]) == 0 and seen["include_keyless"] is False  # none
+        monkeypatch.setattr("freeai.client.build_from_env", build)
+        monkeypatch.setattr(FreeAI, "from_env", record_options)
+        assert main(["--strategy", "quota", "--max-wait", "inf", "--adapt-limits", "chat", "hi"]) == 0
+        assert options[-1]["strategy"] == "quota"
+        assert (options[-1]["max_wait"], options[-1]["adapt_limits"]) == (math.inf, True)
+        assert main(["--strategy", "priority", "--no-adapt-limits", "chat", "hi"]) == 0
+        assert (options[-1]["strategy"], options[-1]["adapt_limits"]) == ("priority", False)
+        assert main(["models"]) == 0
+        assert not {"strategy", "max_wait", "adapt_limits"} & options[-1].keys()  # defaults stay the client's
+        assert main(["--keyless", "models"]) == 0
+        assert main(["--no-keyless", "models"]) == 0
+    assert keyless[-3:] == [None, True, False]
+    assert server.models_called == ["fast", "slow"]
     with pytest.raises(SystemExit):
         main(["--strategy", "fastest", "models"])
-    capsys.readouterr()
 
 
 @pytest.mark.parametrize("window", ["before_mark", "before_wait"])
