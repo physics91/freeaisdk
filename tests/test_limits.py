@@ -1213,27 +1213,20 @@ def test_client_close_does_not_resume_a_failed_provider_iterator(monkeypatch, cl
 @pytest.mark.parametrize("raw", ["{not-json", "\ufeff{}"])
 def test_sqlite_corrupt_json_row_raises_keyerror_and_is_deleted(tmp_path, raw):
     path = tmp_path / "corrupt.db"
-    store = SQLiteStore(path)
-    store.close()
-    conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE IF NOT EXISTS freeai_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    conn.execute("INSERT INTO freeai_state (key, value) VALUES (?, ?)", ("bad", raw))
-    conn.commit()
-    conn.close()
-
-    store = SQLiteStore(path)
-    with store.transaction() as tx:
+    with closing(SQLiteStore(path)) as store, closing(sqlite3.connect(path)) as peer:
+        peer.execute("INSERT INTO freeai_state (key, value) VALUES (?, ?)", ("bad", raw))
+        peer.commit()
         with pytest.raises(json.JSONDecodeError) as expected:
             json.loads(raw)
-        with pytest.raises(KeyError) as missing:
-            _ = tx["bad"]
-        assert isinstance(missing.value.__context__, json.JSONDecodeError)
-        assert str(missing.value.__context__) == str(expected.value)
-        tx["ok"] = {"n": 1}
-    with store.transaction() as tx:
-        assert "bad" not in tx
-        assert tx["ok"] == {"n": 1}
-    store.close()
+        with store.transaction() as tx:
+            with pytest.raises(KeyError) as missing:
+                _ = tx["bad"]
+            assert isinstance(missing.value.__context__, json.JSONDecodeError)
+            assert str(missing.value.__context__) == str(expected.value)
+            tx["ok"] = {"n": 1}
+        rows = dict(peer.execute("SELECT key, value FROM freeai_state"))
+        assert "bad" not in rows
+        assert json.loads(rows["ok"]) == {"n": 1}
 
 
 def test_sqlite_store_stays_closed_after_close(tmp_path):
