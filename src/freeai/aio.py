@@ -239,6 +239,8 @@ class AsyncFreeAI(_ClientBase):
             raise ValueError("concurrency must be >= 1")
         items = list(prompts)  # before any request starts: an iterable that fails leaves nothing running
         needs = tuple(require)
+        if not items:
+            return []
         results: list[ChatResponse | FreeAIError | None] = [None] * len(items)
 
         async def answer(index: int) -> None:
