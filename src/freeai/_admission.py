@@ -268,6 +268,8 @@ class Admission:
                 # One window declared twice (a preset's default and the caller's ``rpm=``): the later
                 # one counts. Charging both would count every request twice in the same row.
                 by_key[limit.key(sid, model_id)] = limit
+        if not by_key and type(learned) is list and not learned and type(self.adapt) is bool:
+            return []
         reported: set[str] = set()
         if learned is not None:
             entries = learned
