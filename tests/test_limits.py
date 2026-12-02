@@ -31,6 +31,7 @@ from freeai import (
     tpm,
 )
 from freeai._core import Wait, _learned_key, _rank
+from freeai._routing_types import _model_key
 from freeai.limits import (
     EDGE_MARGIN,
     Cost,
@@ -39,6 +40,7 @@ from freeai.limits import (
     quota_charge,
     quota_observe,
     quota_ready_at,
+    quota_used,
     seconds_until,
 )
 from freeai.state import MemoryStore
@@ -1461,26 +1463,41 @@ def test_a_clock_set_back_does_not_leave_readings_ignored():
     assert tx[key] == applied  # and readings are told apart by their order again from here
 
 
-def test_a_commit_that_fails_leaves_no_slot_or_probe_taken(clock):
-    from contextlib import contextmanager
+def test_a_commit_that_fails_leaves_no_slot_or_probe_taken(clock, server, tmp_path):
+    path = tmp_path / "state.db"
+    limit = rpd(5)
+    p = make_provider(server, models=["m1"], limits=[limit], max_concurrency=1)
+    key = _model_key(p.state_id, "m1")
+    expired = {"failures": 1, "until": clock.now - 1}
 
-    class Flaky(MemoryStore):
-        fail = False
+    def deny_commit(action, arg, *_):
+        if action == sqlite3.SQLITE_TRANSACTION and arg == "COMMIT":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
 
-        @contextmanager
-        def transaction(self):
-            with super().transaction() as tx:
-                yield tx
-                if self.fail:
-                    raise RuntimeError("commit failed")
-
-    store = Flaky()
-    server = FakeServer()
-    ai = make(server, clock, make_provider(server, models=["m1"], limits=[rpm(5)], max_concurrency=1), store=store)
-    store.fail = True
-    with pytest.raises(RuntimeError, match="commit failed"):
-        ai.chat("hi")
-    assert sum(ai._router._inflight.values()) == 0
-    assert not ai._router._probing and not ai._router._admission._limit_probes
-    store.fail = False
-    assert ai.chat("hi").text == "hello"  # the only slot was not lost to the request that never left
+    with (
+        closing(SQLiteStore(path)) as store,
+        closing(SQLiteStore(path, timeout=0)) as peer,
+        make(server, clock, p, store=store) as ai,
+    ):
+        with store.transaction() as tx:
+            tx[key] = expired  # the reservation would claim the model's probe as well as the slot
+        conn = store._conn()
+        before = conn.total_changes
+        conn.set_authorizer(deny_commit)
+        try:
+            with pytest.raises(sqlite3.DatabaseError) as error:
+                ai.chat("hi")
+        finally:
+            conn.set_authorizer(None)
+        assert error.value.sqlite_errorcode == sqlite3.SQLITE_AUTH
+        assert conn.total_changes >= before + 2  # both quota and pending writes reached SQLite
+        assert server.models_called == [] and not any(ai._router._inflight.values())
+        assert not ai._router._probing and not ai._router._admission._limit_probes
+        with peer.transaction() as tx:  # acquires the writer immediately
+            assert dict(tx) == {key: expired}
+        assert ai.chat("retry").text == "hello"
+        assert server.models_called == ["m1"]
+        with peer.transaction() as tx:
+            assert set(tx) == {limit.key(p.state_id, "m1")}
+            assert quota_used(tx, limit, p.state_id, "m1", clock.now, p.reset_tz) == 1
