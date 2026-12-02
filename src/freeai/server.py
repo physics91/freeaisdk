@@ -156,10 +156,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _stream(self, messages: list[Any], model: str | None, params: dict[str, Any]) -> None:
         chunks = self.server.ai.stream(messages, model=parse_model(model), **params)
-        first = _first(chunks)  # failover happens here, so its errors still become JSON responses
+        chunk = _first(chunks)  # failover happens here, so its errors still become JSON responses
         headers = {"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "close"}
-        if first is not None:
-            headers |= {"X-FreeAI-Provider": first.provider, "X-FreeAI-Model": first.model}
+        if chunk is not None:
+            headers |= {"X-FreeAI-Provider": chunk.provider, "X-FreeAI-Model": chunk.model}
         try:
             self._start(200, headers)
         except (BrokenPipeError, ConnectionResetError) as exc:
@@ -172,8 +172,8 @@ class _Handler(BaseHTTPRequestHandler):
             raise
         self.close_connection = True
         try:
-            if first is not None:
-                self._event(chunk_dict(first))
+            if chunk is not None:
+                self._event(chunk_dict(chunk))
             for chunk in chunks:
                 self._event(chunk_dict(chunk))
         except StreamInterrupted as exc:
