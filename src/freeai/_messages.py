@@ -61,7 +61,8 @@ def to_response(model: ModelInfo, data: dict[str, Any], *, retry_on_empty: bool)
     message = raw_message if isinstance(raw_message, dict) else {}
     text = content_text(message.get("content"))
     finish_reason = _response_str(choice.get("finish_reason"))
-    if not text.strip() and not _tool_call_items(message.get("tool_calls")):
+    empty = (not text or text.isspace()) if type(text) is str else not text.strip()
+    if empty and not _tool_call_items(message.get("tool_calls")):
         if finish_reason == "length":
             raise output_limit_failure(model)
         if retry_on_empty:
