@@ -1,7 +1,6 @@
 """AsyncFreeAI shares the routing core; these run the async transport path end to end (mocked HTTP)."""
 
 import asyncio
-import time
 from typing import Any
 
 import pytest
@@ -109,7 +108,8 @@ def test_async_catalog_single_flight_shares_cold_discover():
 
 
 def test_async_warmups_refresh_quota_in_parallel():
-    delay = 0.15
+    reads = asyncio.Barrier(2)
+    refreshed = []
 
     class SlowQuota(Provider):
         def __init__(self, name: str) -> None:
@@ -119,15 +119,14 @@ def test_async_warmups_refresh_quota_in_parallel():
             return "/quota"
 
         async def arefresh_quota(self):
-            await asyncio.sleep(delay)
+            await reads.wait()
+            refreshed.append(self.name)
             return [RateSnapshot("day", "requests", 10, 9, "provider")]
 
     async def main():
         ai = AsyncFreeAI([SlowQuota("a"), SlowQuota("b")], max_wait=0.0)
         warmups = ai._router.claim_warmups({"a", "b"})
-        started = time.perf_counter()
-        await ai._observe_warmups(warmups)
-        return time.perf_counter() - started
+        await asyncio.wait_for(ai._observe_warmups(warmups), timeout=5)
 
-    elapsed = run(main())
-    assert elapsed < delay * 1.7
+    run(main())
+    assert sorted(refreshed) == ["a", "b"]
