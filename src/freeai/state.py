@@ -142,6 +142,8 @@ class SQLiteStore:
             view.flush()
             conn.execute("COMMIT")
         except BaseException:
+            if self._closed and not self._connections:
+                raise  # close() already rolled back and closed all registered connections.
             if conn.in_transaction:  # SQLite may already have rolled back, e.g. on SQLITE_FULL.
                 conn.execute("ROLLBACK")
             raise
