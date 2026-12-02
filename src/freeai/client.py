@@ -9,7 +9,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from typing import Any, Self, Unpack, cast
 
@@ -28,7 +28,15 @@ from ._core import (
 from ._http import logger
 from ._messages import _StreamOutput
 from ._order import _DEFAULT_GLOBS, _DEFAULT_LITERALS
-from .errors import ExhaustedError, FailureKind, FreeAIError, OutputLimitError, ProviderFailure, StreamInterrupted
+from .errors import (
+    ExhaustedError,
+    FailureKind,
+    FreeAIError,
+    OutputLimitError,
+    ProviderFailure,
+    StreamInterrupted,
+    _note_cleanup_error,
+)
 from .limits import Cost
 from .providers import Completion, OpenRouter, Provider, Tier, build_from_env
 from .types import CatalogDrift, ChatResponse, ModelInfo, Requirements, StreamChunk
@@ -45,6 +53,19 @@ def _discovery_pool(jobs: int) -> ThreadPoolExecutor:
     """Bound the threads used for parallel catalog and quota reads."""
     workers = min(jobs, 32, (os.cpu_count() or 1) + 4)
     return ThreadPoolExecutor(max_workers=workers)
+
+
+@contextmanager
+def _quota_reads(router: Router, providers: Sequence[Provider]) -> Iterator[None]:
+    """An interrupted read can be retried until publication starts."""
+    try:
+        yield
+    except KeyboardInterrupt as exc:
+        try:
+            router.release_warmups(providers)
+        except Exception as cleanup:
+            _note_cleanup_error(exc, "Releasing quota warmups", cleanup)
+        raise
 
 
 def _release_unstarted_text(items: list[Messages], first: int | None) -> None:
@@ -664,7 +685,7 @@ class FreeAI(_ClientBase):
         # Overlap account-quota HTTP with catalog discovery on the first plan.
         early = router.claim_warmups(p.name for p in self.providers if p.quota_may_fetch())
         if early:
-            with _discovery_pool(1 + len(early)) as pool:
+            with _quota_reads(router, early), _discovery_pool(1 + len(early)) as pool:
                 pools_future = pool.submit(self._pools)
                 snapshots = list(pool.map(lambda provider: provider.refresh_quota(), early))
                 pools = pools_future.result()
@@ -679,11 +700,12 @@ class FreeAI(_ClientBase):
         """Fetch each provider's quota once; parallelize only when several may hit the network."""
         if not warmups:
             return
-        if len(warmups) <= 1 or not any(provider.quota_may_fetch() for provider in warmups):
-            snapshots = [provider.refresh_quota() for provider in warmups]
-        else:
-            with _discovery_pool(len(warmups)) as pool:
-                snapshots = list(pool.map(lambda provider: provider.refresh_quota(), warmups))
+        with _quota_reads(self._router, warmups):
+            if len(warmups) <= 1 or not any(provider.quota_may_fetch() for provider in warmups):
+                snapshots = [provider.refresh_quota() for provider in warmups]
+            else:
+                with _discovery_pool(len(warmups)) as pool:
+                    snapshots = list(pool.map(lambda provider: provider.refresh_quota(), warmups))
         self._router.observe_warmups(warmups, snapshots)
 
     def _stream(

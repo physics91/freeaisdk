@@ -677,6 +677,39 @@ def test_sqlite_setup_failure_closes_owned_connection(tmp_path, monkeypatch, fau
         conn.execute("SELECT 1")
 
 
+@pytest.mark.parametrize("late", [False, True], ids=["initial", "after-catalog"])
+def test_interrupted_quota_read_retries_before_next_chat(server, late):
+    interrupted = KeyboardInterrupt()
+
+    class Target(OpenRouter):
+        def quota_may_fetch(self):
+            return not late
+
+        def refresh_quota(self):
+            snapshots = super().refresh_quota()
+            if server.paths.count("/target/key") == 1:
+                raise interrupted
+            return snapshots
+
+    with server.client() as http:
+        target = Target("k", models=["m"], base_url="https://test.example/target", http_client=http)
+        providers = [target]
+        if late:
+            providers.append(
+                OpenRouter("k", name="early", models=["other"], base_url="https://test.example/early", http_client=http)
+            )
+        with FreeAI(providers, max_wait=0) as ai:
+            with pytest.raises(KeyboardInterrupt) as caught:
+                ai.chat("first", model="m")
+            assert caught.value is interrupted
+            server.daily.update(used=50, limit=50, remaining=0)
+            for _ in range(2):
+                with pytest.raises(ExhaustedError, match="rate limited"):
+                    ai.chat("next", model="m")
+    assert server.paths == (["/early/key"] if late else []) + ["/target/key"] * 2
+    assert not server.calls
+
+
 def test_quota_warmup_retries_after_a_busy_store(server, clock, tmp_path):
     path = tmp_path / "quota.db"
     with closing(SQLiteStore(path, timeout=0)) as store, closing(SQLiteStore(path)) as peer, server.client() as http:
