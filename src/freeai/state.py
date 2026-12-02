@@ -61,6 +61,12 @@ class _MemoryView(MutableMapping[str, Any]):
     def __getitem__(self, key: str) -> Any:
         return self._data[key]
 
+    def get(self, key: str, default: Any = None) -> Any:
+        try:
+            return self._data.get(key, default)
+        except KeyError:  # preserve Mapping.get semantics for custom key hashes or comparisons
+            return default
+
     def __setitem__(self, key: str, value: Any) -> None:
         self._data[key] = value
 
