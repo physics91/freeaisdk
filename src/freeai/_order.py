@@ -135,7 +135,8 @@ class OrderPolicy:
             self._rng.shuffle(group)
         elif self.strategy == "round_robin" and group:
             offset = turn % len(group)
-            group = group[offset:] + group[:offset]
+            if offset:
+                group = group[offset:] + group[:offset]
         elif self.strategy == "health":
             group = self._power_of_two(group)
         return group
