@@ -287,8 +287,11 @@ class _ClientBase:
     def _chat_models_only(self, drift: CatalogDrift) -> CatalogDrift:
         """Drop unpinned ids this client would never chat with (``exclude``: guards, speech, embeddings)."""
         exclude = self._router.exclude
+        unfiltered = type(drift) is CatalogDrift and type(exclude) is tuple and not exclude
 
         def chats(model_id: str) -> bool:
+            if unfiltered and type(model_id) is str:
+                return True
             # Catalogs spell ids freely ("Qwen3Guard-Gen-8B", "Qwen3-Embedding-8B"): also match in lower case.
             spellings = {model_id, model_id.lower()}
             return all(_rank(ModelInfo(drift.provider, s), exclude) == len(exclude) for s in spellings)
