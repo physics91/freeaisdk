@@ -116,7 +116,11 @@ class SQLiteStore:
         if conn is None:
             # Only this thread uses the connection; close() may run on another one.
             conn = sqlite3.connect(self.path, timeout=self._timeout, isolation_level=None, check_same_thread=False)
-            conn.execute("PRAGMA synchronous=NORMAL")
+            try:
+                conn.execute("PRAGMA synchronous=NORMAL")
+            except BaseException:
+                conn.close()  # not registered with the store yet
+                raise
             self._local.conn = conn
             with self._guard:
                 if self._closed:

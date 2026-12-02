@@ -622,11 +622,21 @@ def test_failure_kind_rejected_has_no_cooldown():
     assert CooldownPolicy().duration(FailureKind.REJECTED, 3, None) == 0
 
 
-def test_sqlite_schema_failure_closes_owned_connection(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("fault", "error", "message"),
+    [
+        ("malformed", sqlite3.DatabaseError, "not a database"),
+        ("schema", sqlite3.OperationalError, "index named freeai_state"),
+    ],
+)
+def test_sqlite_setup_failure_closes_owned_connection(tmp_path, monkeypatch, fault, error, message):
     path = tmp_path / "state.db"
-    with closing(sqlite3.connect(path)) as setup:
-        setup.execute("CREATE TABLE existing (value TEXT)")
-        setup.execute("CREATE INDEX freeai_state ON existing(value)")
+    if fault == "malformed":
+        path.write_bytes(b"not a SQLite database" * 20)
+    else:
+        with closing(sqlite3.connect(path)) as setup:
+            setup.execute("CREATE TABLE existing (value TEXT)")
+            setup.execute("CREATE INDEX freeai_state ON existing(value)")
 
     connect = sqlite3.connect
     opened = []
@@ -637,7 +647,7 @@ def test_sqlite_schema_failure_closes_owned_connection(tmp_path, monkeypatch):
         return conn
 
     monkeypatch.setattr(sqlite3, "connect", track)
-    with pytest.raises(sqlite3.OperationalError, match="index named freeai_state"):
+    with pytest.raises(error, match=message):
         SQLiteStore(path)
     (conn,) = opened
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
