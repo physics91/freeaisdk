@@ -133,6 +133,38 @@ def test_chat_caches_empty_catalog_after_only_model_becomes_paid(ttl):
     assert server.models_called == ["m"]
 
 
+@pytest.mark.parametrize("pending_status", [200, 503])
+def test_invalidation_during_catalog_refresh_forces_another_read(pending_status):
+    started, release = threading.Event(), threading.Event()
+    reads = []
+
+    def catalog(request):
+        assert request.method == "GET"  # the newly paid model must not receive a chat request
+        reads.append(request.url.path)
+        if len(reads) == 2:
+            started.set()
+            assert release.wait(5)
+            if pending_status == 503:
+                return httpx.Response(503)
+        price = 1 if len(reads) >= 3 else 0
+        return httpx.Response(200, json={"data": [{"id": "m", "input_price": price, "output_price": 0}]})
+
+    with httpx.Client(transport=httpx.MockTransport(catalog)) as http:
+        provider = Requesty(api_key="k", http_client=http)
+        with FreeAI(provider, max_wait=0) as ai, ThreadPoolExecutor(1) as pool:
+            assert [m.id for m in ai.models()] == ["m"]
+            pending = pool.submit(provider.list_models, refresh=True)
+            try:
+                assert started.wait(5)
+                provider.invalidate()
+            finally:
+                release.set()
+            assert [m.id for m in pending.result(timeout=5)] == ["m"]
+            with pytest.raises(ExhaustedError, match="no free model matches"):
+                ai.chat("after invalidation")
+    assert reads == ["/v1/models"] * 3
+
+
 def test_stale_catalog_retries_after_failed_refresh_finishes(clock, monkeypatch):
     monkeypatch.setattr(_catalog_mixin, "time", SimpleNamespace(monotonic=clock))
     start = clock.now

@@ -33,7 +33,7 @@ from ..limits import (
     seconds_until,
 )
 from ..types import ModelInfo
-from ._catalog_mixin import CatalogMixin
+from ._catalog_mixin import CatalogMixin, _CatalogFreshness
 from ._classify import (
     _BAD_KEY_RE,
     _CONTEXT_RE,
@@ -150,7 +150,7 @@ class Provider(CatalogMixin, TransportMixin, RequestMixin, QuotaMixin):
         chosen = models if models is not None else self.default_models
         self._static = None if chosen is None else tuple(self._as_model(m) for m in chosen)
         self._catalog: tuple[ModelInfo, ...] | None = None
-        self._catalog_at = None
+        self._catalog_freshness = _CatalogFreshness()
         self._extra_headers = dict(headers or {})
         self._headers_cached = None
         self._http = http_client

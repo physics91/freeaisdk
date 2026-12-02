@@ -17,6 +17,13 @@ _STALE_CATALOG_RETRY = 60.0
 _CATALOG_ERRORS = (HTTPError, ValueError, KeyError, TypeError)
 
 
+@dataclasses.dataclass(slots=True)
+class _CatalogFreshness:
+    """An in-flight read can update only the timestamp it started with."""
+
+    at: float | None = None
+
+
 class CatalogMixin:
     """Cached catalog discovery. Expects Provider fields/locks and ``_get_json`` / ``_aget_json``."""
 
@@ -25,7 +32,7 @@ class CatalogMixin:
     trains_on_prompts: bool | None
     _static: tuple[ModelInfo, ...] | None
     _catalog: tuple[ModelInfo, ...] | None
-    _catalog_at: float | None
+    _catalog_freshness: _CatalogFreshness
     _catalog_lock: threading.Lock
     _sync_catalog_lock: threading.Lock
     _acatalog_lock: asyncio.Lock | None
@@ -53,19 +60,18 @@ class CatalogMixin:
         if self._static is not None:
             return self._static
         with self._sync_catalog_lock:
-            now = time.monotonic()
-            if self._catalog_stale(now, refresh):
-                try:
-                    catalog = self._discover()
-                except _CATALOG_ERRORS as exc:
-                    with self._catalog_lock:
-                        self._catalog_failed(exc, time.monotonic())
-                        return self._catalog or ()
+            freshness = self._catalog_freshness
+            if not self._catalog_stale(freshness, refresh):
                 with self._catalog_lock:
-                    self._set_catalog(catalog, time.monotonic())
                     return self._catalog or ()
-            with self._catalog_lock:
-                return self._catalog or ()
+            try:
+                catalog = self._discover()
+            except _CATALOG_ERRORS as exc:
+                fallback = self._catalog_fallback(freshness, exc)
+                error = exc
+            else:
+                return self._set_catalog(freshness, catalog)
+        return self._report_catalog_failure(error, fallback)
 
     async def amodels_snapshot(self, *, refresh: bool = False) -> tuple[ModelInfo, ...]:
         """Async variant of :meth:`models_snapshot`.
@@ -75,19 +81,18 @@ class CatalogMixin:
         if self._static is not None:
             return self._static
         async with self._async_catalog_lock():
-            now = time.monotonic()
-            if self._catalog_stale(now, refresh):
-                try:
-                    catalog = await self._adiscover()
-                except _CATALOG_ERRORS as exc:
-                    with self._catalog_lock:
-                        self._catalog_failed(exc, time.monotonic())
-                        return self._catalog or ()
+            freshness = self._catalog_freshness
+            if not self._catalog_stale(freshness, refresh):
                 with self._catalog_lock:
-                    self._set_catalog(catalog, time.monotonic())
                     return self._catalog or ()
-            with self._catalog_lock:
-                return self._catalog or ()
+            try:
+                catalog = await self._adiscover()
+            except _CATALOG_ERRORS as exc:
+                fallback = self._catalog_fallback(freshness, exc)
+                error = exc
+            else:
+                return self._set_catalog(freshness, catalog)
+        return self._report_catalog_failure(error, fallback)
 
     def _async_catalog_lock(self) -> asyncio.Lock:
         """Event-loop-bound lock for async catalog single-flight; recreate when the loop changes."""
@@ -100,7 +105,7 @@ class CatalogMixin:
 
     def invalidate(self) -> None:
         """Force rediscovery on the next ``list_models`` call."""
-        self._catalog_at = None
+        self._catalog_freshness = _CatalogFreshness()
 
     def catalog_drift(self) -> CatalogDrift | None:
         """Compare the pinned models with the platform's catalog; None when nothing is pinned.
@@ -141,23 +146,33 @@ class CatalogMixin:
         """True when the next :meth:`models_snapshot` may perform network I/O."""
         if self._static is not None:
             return False
-        return self._catalog_stale(time.monotonic(), refresh=False)
+        return self._catalog_stale(self._catalog_freshness, refresh=False)
 
-    def _catalog_stale(self, now: float, refresh: bool) -> bool:
+    def _catalog_stale(self, freshness: _CatalogFreshness, refresh: bool) -> bool:
         if refresh or self._catalog is None:
             return True
-        stamp = self._catalog_at
-        return stamp is None or now - stamp > self.catalog_ttl
+        stamp = freshness.at
+        return stamp is None or time.monotonic() - stamp > self.catalog_ttl
 
-    def _set_catalog(self, catalog: list[ModelInfo], now: float) -> None:
-        self._catalog = tuple(catalog)
-        self._catalog_at = now
+    def _set_catalog(self, freshness: _CatalogFreshness, catalog: list[ModelInfo]) -> tuple[ModelInfo, ...]:
+        snapshot = tuple(catalog)
+        with self._catalog_lock:
+            if freshness is self._catalog_freshness:
+                self._catalog = snapshot
+                freshness.at = time.monotonic()
+        return snapshot
 
-    def _catalog_failed(self, exc: Exception, now: float) -> None:
-        if self._catalog is None:
-            raise FreeAIError(f"{self.name}: model discovery failed: {exc}") from exc
+    def _catalog_fallback(self, freshness: _CatalogFreshness, exc: Exception) -> tuple[ModelInfo, ...]:
+        with self._catalog_lock:
+            fallback = self._catalog
+            if fallback is not None:
+                freshness.at = time.monotonic() - self.catalog_ttl + _STALE_CATALOG_RETRY
+                return fallback
+        raise FreeAIError(f"{self.name}: model discovery failed: {exc}") from exc
+
+    def _report_catalog_failure(self, exc: Exception, fallback: tuple[ModelInfo, ...]) -> tuple[ModelInfo, ...]:
         logger.warning("%s: model discovery failed, keeping stale catalog: %s", self.name, exc)
-        self._catalog_at = now - self.catalog_ttl + _STALE_CATALOG_RETRY
+        return fallback
 
     def _catalog_paths(self) -> tuple[str, ...]:
         """Catalog endpoints to try in order; later ones are fallbacks after an HTTP error."""
