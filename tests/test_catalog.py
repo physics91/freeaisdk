@@ -48,6 +48,20 @@ def test_discovery_requires_both_prices_to_be_confirmed_zero():
         assert keys(ai.models()) == ["openrouter:free:free"]
 
 
+def test_unreadable_context_length_does_not_hide_other_free_models():
+    pricing = {"prompt": "0", "completion": "0"}
+    server = FakeServer(
+        {
+            "data": [
+                {"id": "unknown:free", "context_length": "①", "pricing": pricing},
+                {"id": "known:free", "context_length": "١٢٣", "pricing": pricing},
+            ]
+        }
+    )
+    with FreeAI(OpenRouter(api_key="k", http_client=server.client())) as ai:
+        assert [(m.id, m.context_length) for m in ai.models()] == [("unknown:free", None), ("known:free", 123)]
+
+
 def test_capability_filters(make_ai):
     ai = make_ai()
     assert keys(ai.models(require=["tools"])) == ["openrouter:alpha/one:free", "openrouter:openrouter/free"]

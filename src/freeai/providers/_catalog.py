@@ -34,7 +34,10 @@ def _as_int(value: Any) -> int | None:
     if not text:
         return None
     if text.isdigit():
-        return int(text)
+        try:
+            return int(text)
+        except ValueError:
+            return None  # non-decimal digits or a string over the integer conversion limit
     try:
         number = float(text)
     except ValueError:
