@@ -43,6 +43,7 @@ from .types import ModelInfo
 # would be wiped; if a process dies, its reservations over-count for at most this long.
 _PENDING_TTL = 300.0
 _SLOT_POLL = 0.25  # re-check interval while a provider's concurrency slots or a probe are busy
+_NO_PROBES: frozenset[str] = frozenset()
 # ``strategy="quota"`` spends free allowances before trial credit, and that before money. A provider
 # that does not say what it is (``tier="unknown"``, the default of a hand-made ``Provider``) comes
 # after the free ones: with no limit declared it would otherwise look like the cheapest candidate and
@@ -211,7 +212,7 @@ class Admission:
         if reservation.probed:
             self._limit_probes.update(key for key, _ in reservation.probed)
         self._inflight[provider.name] = self._inflight.get(provider.name, 0) + 1
-        claimed = frozenset(found.probes)
+        claimed = frozenset(found.probes) if found.probes else _NO_PROBES
         self._probe_claims[_model_key(provider.state_id, found.model.id)] = claimed
         self._probing.update(claimed)  # half-open: one trial request after a cooldown
 
@@ -329,7 +330,7 @@ class Admission:
             if count > 0:
                 self._inflight[provider.name] = count - 1
             # Only drop probe keys this attempt claimed (do not clear a peer's provider probe).
-            claimed = self._probe_claims.pop(_model_key(sid, model.id), frozenset())
+            claimed = self._probe_claims.pop(_model_key(sid, model.id), _NO_PROBES)
             self._probing.difference_update(claimed)
 
     def drop_pending(self, reservation: Reservation) -> None:
