@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator, MutableMapping
+from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any, Protocol
@@ -221,12 +221,12 @@ class _SQLiteView(MutableMapping[str, Any]):
 
     def keys_with_prefix(self, prefix: str) -> Iterator[str]:
         """Keys that start with ``prefix``, including unflushed cache overlays."""
-        stored: set[str] = set()
+        stored, add = self._prefix_collector()
         # The primary key's binary ordering puts all literal prefix matches together.
         for (key,) in self._conn.execute("SELECT key FROM freeai_state WHERE key >= ? ORDER BY key", (prefix,)):
             if not key.startswith(prefix):
                 break
-            stored.add(key)
+            add(key)
         return iter(self._prefix_overlay(prefix, stored))
 
     def items_with_prefix(self, prefix: str) -> Iterator[tuple[str, Any]]:
@@ -235,7 +235,7 @@ class _SQLiteView(MutableMapping[str, Any]):
         Order matches :meth:`keys_with_prefix`. Values already in the write-back cache win over
         the row just read from SQLite.
         """
-        stored: set[str] = set()
+        stored, add = self._prefix_collector()
         for key, raw in self._conn.execute(
             "SELECT key, value FROM freeai_state WHERE key >= ? ORDER BY key", (prefix,)
         ):
@@ -243,7 +243,7 @@ class _SQLiteView(MutableMapping[str, Any]):
                 break
             if key in self._deleted:
                 continue
-            stored.add(key)
+            add(key)
             if key not in self._cache:
                 try:
                     self._cache[key] = json.loads(raw)
@@ -253,8 +253,21 @@ class _SQLiteView(MutableMapping[str, Any]):
         keys = self._prefix_overlay(prefix, stored)
         return iter((key, self._cache[key]) for key in keys)
 
-    def _prefix_overlay(self, prefix: str, stored: set[str]) -> list[str]:
+    def _prefix_collector(self) -> tuple[list[str] | set[str], Callable[[str], None]]:
+        if self._dirty or self._deleted:
+            keys: set[str] = set()
+            return keys, keys.add
+        # The primary key already makes the rows of a clean scan unique.
+        ordered: list[str] = []
+        return ordered, ordered.append
+
+    def _prefix_overlay(self, prefix: str, stored: list[str] | set[str]) -> list[str]:
         """Sorted keys under ``prefix`` with the same overlay contract as ``__iter__``."""
+        if isinstance(stored, list):
+            if not self._dirty and not self._deleted:
+                stored.sort()
+                return stored
+            stored = set(stored)  # the scan itself may have marked corrupt rows for deletion
         # Read-only cache entries already came from the table.
         stored.update(key for key in self._dirty if key.startswith(prefix))
         stored.difference_update(self._deleted)

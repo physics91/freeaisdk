@@ -724,6 +724,16 @@ def test_sqlite_literal_prefix_reads_include_transaction_changes(tmp_path):
         store.close()
 
 
+def test_sqlite_prefix_scan_omits_corrupt_rows_and_commits_their_removal(tmp_path):
+    path = tmp_path / "state.db"
+    with closing(SQLiteStore(path)) as store, closing(sqlite3.connect(path)) as peer:
+        peer.executemany("INSERT INTO freeai_state VALUES (?, ?)", [("p:a", "1"), ("p:b", "{"), ("p:c", "3")])
+        peer.commit()
+        with store.transaction() as tx:
+            assert list(tx.items_with_prefix("p:")) == [("p:a", 1), ("p:c", 3)]
+        assert peer.execute("SELECT COUNT(*) FROM freeai_state WHERE key = 'p:b'").fetchone() == (0,)
+
+
 def test_memory_keys_with_prefix_matches_iter():
     store = MemoryStore()
     with store.transaction() as tx:
