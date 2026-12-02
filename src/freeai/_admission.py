@@ -43,7 +43,6 @@ from .types import ModelInfo
 # would be wiped; if a process dies, its reservations over-count for at most this long.
 _PENDING_TTL = 300.0
 _SLOT_POLL = 0.25  # re-check interval while a provider's concurrency slots or a probe are busy
-_NO_PROBES: frozenset[str] = frozenset()
 # ``strategy="quota"`` spends free allowances before trial credit, and that before money. A provider
 # that does not say what it is (``tier="unknown"``, the default of a hand-made ``Provider``) comes
 # after the free ones: with no limit declared it would otherwise look like the cheapest candidate and
@@ -72,7 +71,6 @@ class Admission:
         "_inflight",
         "_limit_probes",
         "_lock",
-        "_probe_claims",
         "_probing",
         "adapt",
         "clock",
@@ -98,7 +96,6 @@ class Admission:
         self._by_name = by_name
         self._inflight = inflight
         self._probing = probing
-        self._probe_claims: dict[str, frozenset[str]] = {}
         self.clock = clock
         self._cost = cost
 
@@ -200,9 +197,10 @@ class Admission:
         provider = found.provider
         sid = provider.state_id
         charges = quota_charge(tx, found.limits, sid, found.model.id, found.cost, now, provider.reset_tz)
+        cooldown_claims = tuple(found.probes)
         if not charges:
-            return _NO_RESERVATION
-        reservation = Reservation(secrets.token_hex(8), tuple(key for key, _ in charges), found.probed)
+            return Reservation("", (), cooldown_claims=cooldown_claims) if cooldown_claims else _NO_RESERVATION
+        reservation = Reservation(secrets.token_hex(8), tuple(key for key, _ in charges), found.probed, cooldown_claims)
         pending_add(tx, reservation.id, charges, now + max(_PENDING_TTL, 2 * provider.timeout), now)
         return reservation
 
@@ -212,9 +210,7 @@ class Admission:
         if reservation.probed:
             self._limit_probes.update(key for key, _ in reservation.probed)
         self._inflight[provider.name] = self._inflight.get(provider.name, 0) + 1
-        claimed = frozenset(found.probes) if found.probes else _NO_PROBES
-        self._probe_claims[_model_key(provider.state_id, found.model.id)] = claimed
-        self._probing.update(claimed)  # half-open: one trial request after a cooldown
+        self._probing.update(reservation.cooldown_claims)
 
     def _limit_probe(
         self, tx: State, limits: list[Limit], provider: Provider, model_id: str, cost: Cost, now: float
@@ -319,19 +315,18 @@ class Admission:
             with self._lock:
                 self._limit_probes.difference_update(key for key, _ in probed)
 
-    def release_slot(self, model: ModelInfo, probed: tuple[tuple[str, float], ...] = ()) -> None:
+    def release_slot(
+        self, model: ModelInfo, probed: tuple[tuple[str, float], ...] = (), *, cooldown_claims: tuple[str, ...]
+    ) -> None:
         """Free concurrency/probe bookkeeping only. Caller owns any ``pending_drop``."""
         provider = self._by_name[model.provider]
-        sid = provider.state_id
         with self._lock:
             if probed:
                 self._limit_probes.difference_update(key for key, _ in probed)
             count = self._inflight.get(provider.name, 0)
             if count > 0:
                 self._inflight[provider.name] = count - 1
-            # Only drop probe keys this attempt claimed (do not clear a peer's provider probe).
-            claimed = self._probe_claims.pop(_model_key(sid, model.id), _NO_PROBES)
-            self._probing.difference_update(claimed)
+            self._probing.difference_update(cooldown_claims)
 
     def drop_pending(self, reservation: Reservation) -> None:
         if reservation.keys:
@@ -340,5 +335,5 @@ class Admission:
 
     def release(self, model: ModelInfo, reservation: Reservation = _NO_RESERVATION) -> None:
         """Free the concurrency slot, probe flags and any reservation Plan.admitted did not take."""
-        self.release_slot(model, reservation.probed)
+        self.release_slot(model, reservation.probed, cooldown_claims=reservation.cooldown_claims)
         self.drop_pending(reservation)

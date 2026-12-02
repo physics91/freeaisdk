@@ -2,6 +2,7 @@
 
 import gc
 import random
+from contextlib import closing
 
 import httpx
 import pytest
@@ -143,6 +144,24 @@ def test_half_open_admits_one_probe(clock):
     assert isinstance(other.next(), ModelInfo)
 
 
+@pytest.mark.parametrize("limits", [(), (rpd(10),)])
+def test_closing_older_stream_preserves_same_model_probe(clock, server, limits):
+    server.on("m1", sse(delta("first")), error(429, headers={"Retry-After": "5"}), sse(delta("probe")), ok())
+    with make(clock, plain(server, models=["m1"], limits=limits)) as ai, closing(ai.stream("first")) as first:
+        assert next(first).text == "first"
+        with pytest.raises(ExhaustedError):
+            ai.chat("failure", max_attempts=1)
+        clock.now += 6
+        with closing(ai.stream("probe")) as probe:
+            assert next(probe).text == "probe"
+            first.close()
+            with pytest.raises(ExhaustedError) as blocked:
+                ai.chat("overlap")
+            assert not blocked.value.attempts
+        assert ai.chat("after probe").text == "hello"
+    assert [body["messages"][0]["content"] for body in server.calls] == ["first", "failure", "probe", "after probe"]
+
+
 def test_half_open_release_keeps_peer_provider_probe(clock):
     from freeai._routing_types import _model_key, _provider_key
 
@@ -156,14 +175,14 @@ def test_half_open_release_keeps_peer_provider_probe(clock):
         tx[model_key] = {"until": 0.0, "failures": 1}
     request = ai._router.prepare("hi", None, None, (), None, {})
     models = {m.id: m for m in ai.models()}
-    first, _, _ = ai._router._admission.reserve([models["m1"]], request)
+    first, _, reservation = ai._router._admission.reserve([models["m1"]], request)
     assert first is not None and model_key in ai._router._probing
     with ai._router.store.transaction() as tx:
         tx[provider_key] = {"until": 0.0, "failures": 1}
     second, _, _ = ai._router._admission.reserve([models["m2"]], request)
     assert second is not None and provider_key in ai._router._probing
-    ai._router._admission.release_slot(models["m1"])
-    assert provider_key in ai._router._probing
+    ai._router.release(first, reservation)
+    assert ai._router._probing == {provider_key}
     third, ready, _ = ai._router._admission.reserve([models["m3"]], request)
     assert third is None and ready == pytest.approx(clock.now + 0.25)
 

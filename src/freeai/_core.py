@@ -327,9 +327,9 @@ class Router:
         if self.on_change is not None:
             self.on_change()
 
-    def _release_slot(self, model: ModelInfo, probed: tuple[tuple[str, float], ...] = ()) -> None:
+    def _release_slot(self, model: ModelInfo, *, cooldown_claims: tuple[str, ...]) -> None:
         """Free concurrency/probe bookkeeping only. Caller owns any ``pending_drop``."""
-        self._admission.release_slot(model, probed)
+        self._admission.release_slot(model, cooldown_claims=cooldown_claims)
 
     def _release_probes(self, probed: tuple[tuple[str, float], ...]) -> None:
         """The outcome of a probe of estimated windows is recorded: let the next one be sent."""

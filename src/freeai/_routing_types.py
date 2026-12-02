@@ -12,15 +12,16 @@ from .types import Requirements
 
 
 class Reservation(NamedTuple):
-    """Quota charges of one request the platform has not accepted yet, as recorded in the store.
+    """One attempt's pending quota charges and process-local probe claims.
 
     ``probed`` names the estimated windows this request was sent beyond, each with the size it had
-    then (see :mod:`freeai._adapt`).
+    then (see :mod:`freeai._adapt`). Its half-open ``cooldown_claims`` last until slot release.
     """
 
     id: str
     keys: tuple[str, ...]
     probed: tuple[tuple[str, float], ...] = ()
+    cooldown_claims: tuple[str, ...] = ()
 
 
 _NO_RESERVATION = Reservation("", ())

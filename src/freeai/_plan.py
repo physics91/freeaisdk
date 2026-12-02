@@ -82,6 +82,7 @@ class Plan:
         self._admitted: list[RateSnapshot] = []  # headers of the active attempt, applied on arrival
         self._accepted = False  # True after :meth:`admitted` (platform accepted this attempt)
         self._probed: tuple[tuple[str, float], ...] = ()  # estimated windows the active attempt goes beyond
+        self._cooldown_claims: tuple[str, ...] = ()  # kept after admitted() drops the pending reservation
         self._sent_at: float | None = None  # when the active attempt was reserved
 
     @property
@@ -115,6 +116,7 @@ class Plan:
         if model is not None:
             self._active, self._reservation, self._admitted, self._accepted = model, reservation, [], False
             self._probed, self._sent_at = reservation.probed, ready_at
+            self._cooldown_claims = reservation.cooldown_claims
             return model
         delay = max(0.0, ready_at - now)
         if math.isinf(delay):
@@ -207,7 +209,8 @@ class Plan:
             return False, _NO_RESERVATION, ()
         reservation, self._active, self._reservation = self._reservation, None, _NO_RESERVATION
         probed, self._probed, self._sent_at = self._probed, (), None
-        self.router._release_slot(model)
+        cooldown_claims, self._cooldown_claims = self._cooldown_claims, ()
+        self.router._release_slot(model, cooldown_claims=cooldown_claims)
         return True, reservation, probed
 
     def _refused(
