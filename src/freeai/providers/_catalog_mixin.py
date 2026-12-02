@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import math
 import threading
 import time
 from typing import TYPE_CHECKING, Any
@@ -26,7 +25,7 @@ class CatalogMixin:
     trains_on_prompts: bool | None
     _static: tuple[ModelInfo, ...] | None
     _catalog: tuple[ModelInfo, ...] | None
-    _catalog_at: float
+    _catalog_at: float | None
     _catalog_lock: threading.Lock
     _sync_catalog_lock: threading.Lock
     _acatalog_lock: asyncio.Lock | None
@@ -101,7 +100,7 @@ class CatalogMixin:
 
     def invalidate(self) -> None:
         """Force rediscovery on the next ``list_models`` call."""
-        self._catalog_at = -math.inf
+        self._catalog_at = None
 
     def catalog_drift(self) -> CatalogDrift | None:
         """Compare the pinned models with the platform's catalog; None when nothing is pinned.
@@ -145,7 +144,10 @@ class CatalogMixin:
         return self._catalog_stale(time.monotonic(), refresh=False)
 
     def _catalog_stale(self, now: float, refresh: bool) -> bool:
-        return refresh or self._catalog is None or now - self._catalog_at > self.catalog_ttl
+        if refresh or self._catalog is None:
+            return True
+        stamp = self._catalog_at
+        return stamp is None or now - stamp > self.catalog_ttl
 
     def _set_catalog(self, catalog: list[ModelInfo], now: float) -> None:
         self._catalog = tuple(catalog)

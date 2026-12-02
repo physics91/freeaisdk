@@ -115,11 +115,12 @@ def test_catalog_is_cached(server: FakeServer):
     assert server.catalog_fetches == 2
 
 
-def test_chat_caches_empty_catalog_after_only_model_becomes_paid():
+@pytest.mark.parametrize("ttl", [3600.0, float("inf")])
+def test_chat_caches_empty_catalog_after_only_model_becomes_paid(ttl):
     model = {"id": "m", "input_price": 0, "output_price": 0}
     server = FakeServer({"data": [model]})
     with server.client() as http:
-        provider = Requesty(api_key="k", http_client=http)
+        provider = Requesty(api_key="k", http_client=http, catalog_ttl=ttl)
         with FreeAI(provider, max_wait=0) as ai:
             assert ai.chat("free").requested_model == "m"
             model["input_price"] = 1

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import math
 import os
 import threading
 import time
@@ -151,7 +150,7 @@ class Provider(CatalogMixin, TransportMixin, RequestMixin, QuotaMixin):
         chosen = models if models is not None else self.default_models
         self._static = None if chosen is None else tuple(self._as_model(m) for m in chosen)
         self._catalog: tuple[ModelInfo, ...] | None = None
-        self._catalog_at = -math.inf
+        self._catalog_at = None
         self._extra_headers = dict(headers or {})
         self._headers_cached = None
         self._http = http_client
