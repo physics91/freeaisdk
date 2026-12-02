@@ -288,15 +288,25 @@ def quota_charge(
 
 
 def quota_adjust(
-    tx: State, limits: list[Limit], provider: str, model_id: str, unit: Unit, delta: float, now: float, tz: str
+    tx: State,
+    limits: list[Limit],
+    provider: str,
+    model_id: str,
+    unit: Unit,
+    delta: float,
+    now: float,
+    tz: str,
+    *,
+    charged_keys: tuple[str, ...] | None = None,
 ) -> None:
-    """Settle an estimate (``delta`` > 0 charges more, < 0 refunds)."""
+    """Settle an estimate; pass ``charged_keys`` to refund only windows reserved by this attempt."""
     if not delta:
         return
     for limit in limits:
         if limit.unit == unit and math.isfinite(delta) and limit.applies_to(model_id):
             key = limit.key(provider, model_id)
-            tx[key] = _window_add(limit, tx.get(key), delta, now, tz)
+            if charged_keys is None or key in charged_keys:
+                tx[key] = _window_add(limit, tx.get(key), delta, now, tz)
 
 
 def quota_observe(

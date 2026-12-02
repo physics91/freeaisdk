@@ -1594,6 +1594,39 @@ def test_clock_failure_releases_an_unsent_attempt(server, async_client, stream):
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("learned", [rpd(5), tpd(2000)], ids=["requests", "tokens"])
+def test_abort_refunds_only_windows_charged_at_reservation(server, clock, learned):
+    store = MemoryStore()
+    declared = Limit(20, "month")
+    reported = {
+        f"x-ratelimit-limit-{learned.unit}-day": str(learned.amount),
+        f"x-ratelimit-remaining-{learned.unit}-day": "0",
+    }
+    server.on("m", ok(headers=reported))
+    with (
+        make(server, clock, make_provider(server, models=["m"], limits=[declared]), store=store) as peer,
+        server.client() as http,
+    ):
+
+        def interrupt(request):
+            if json.loads(request.content)["messages"][0]["content"] == "park":
+                assert peer.chat("peer").text == "hello"  # reports a full window after this call reserved
+                raise InterruptedError("before sending")
+
+        http.event_hooks["request"].append(interrupt)
+        provider = Provider("p", "https://p.example/v1", api_key="k", models=["m"], limits=[declared], http_client=http)
+        with make(server, clock, provider, store=store) as ai:
+            with pytest.raises(InterruptedError, match="before sending"):
+                ai.chat("park", max_tokens=4)
+            with store.transaction() as tx:
+                assert quota_used(tx, declared, provider.state_id, "m", clock.now, "UTC") == 1
+                assert quota_used(tx, learned, provider.state_id, "m", clock.now, "UTC") == learned.amount
+                assert not any(k.startswith("p:") for k in tx)
+            with pytest.raises(ExhaustedError, match="rate limited"):
+                ai.chat("next", max_tokens=4)
+    assert server.models_called == ["m"]
+
+
 @pytest.mark.parametrize("status", [200, 429])
 @pytest.mark.parametrize("interrupted", [False, True], ids=["item-error", "interrupt"])
 def test_pending_cleanup_error_does_not_hide_interrupt_or_resume_batch(server, tmp_path, status, interrupted):

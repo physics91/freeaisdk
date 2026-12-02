@@ -201,13 +201,21 @@ class Plan:
                 pending_drop(tx, reservation.id, reservation.keys)
                 now = router.clock()
                 limits = router._limits(tx, provider, model.id)
+                # Other requests may have discovered windows after this reservation was charged.
+                keys = reservation.keys
                 if cost.tokens:
-                    quota_adjust(tx, limits, sid, model.id, "tokens", -cost.tokens, now, provider.reset_tz)
+                    quota_adjust(
+                        tx, limits, sid, model.id, "tokens", -cost.tokens, now, provider.reset_tz, charged_keys=keys
+                    )
                 if cost.output_tokens:
                     refund = -cost.output_tokens
-                    quota_adjust(tx, limits, sid, model.id, "output_tokens", refund, now, provider.reset_tz)
+                    quota_adjust(
+                        tx, limits, sid, model.id, "output_tokens", refund, now, provider.reset_tz, charged_keys=keys
+                    )
                 if cost.requests:
-                    quota_adjust(tx, limits, sid, model.id, "requests", -cost.requests, now, provider.reset_tz)
+                    quota_adjust(
+                        tx, limits, sid, model.id, "requests", -cost.requests, now, provider.reset_tz, charged_keys=keys
+                    )
         router.changed()
 
     def _detach(self, model: ModelInfo) -> tuple[bool, Reservation, tuple[tuple[str, float], ...]]:
