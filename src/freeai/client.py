@@ -53,20 +53,29 @@ def _release_unstarted_text(items: list[Messages], first: int | None) -> None:
         del items[first:]
 
 
-def _close_after_failure(providers: Iterator[Provider], first: Exception) -> None:
-    """Close remaining providers without replacing the original close error."""
+def _remaining_after_close_failure(providers: Iterator[Provider]) -> Iterator[Provider]:
+    """Stop if the iterator itself fails; the original provider close error takes precedence."""
     while True:
         try:
             provider = next(providers)
         except Exception:
-            return  # exhausted or unable to read another provider
+            return
+        yield provider
+
+
+def _note_provider_close_failure(first: Exception, extra: Exception) -> None:
+    try:
+        BaseException.add_note(first, f"Closing another provider also failed: {type(extra).__name__}")
+    except Exception:
+        return  # a custom exception may not accept notes; keep closing providers
+
+
+def _close_after_failure(providers: Iterator[Provider], first: Exception) -> None:
+    for provider in _remaining_after_close_failure(providers):
         try:
             provider.close()
         except Exception as extra:
-            try:
-                BaseException.add_note(first, f"Closing another provider also failed: {type(extra).__name__}")
-            except Exception:
-                continue  # a custom exception may not accept notes; keep closing providers
+            _note_provider_close_failure(first, extra)
 
 
 def _finish_stream_attempt(

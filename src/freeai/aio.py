@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import deque
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Iterator, Sequence
 from contextlib import aclosing
 from typing import Any, Self, Unpack, cast
 
@@ -16,14 +16,24 @@ from .client import (
     _ClientBase,
     _discard_waiter,
     _finish_stream_attempt,
+    _note_provider_close_failure,
     _read_version,
     _release_unstarted_text,
+    _remaining_after_close_failure,
 )
 from .errors import FailureKind, FreeAIError, OutputLimitError, ProviderFailure, StreamInterrupted
 from .providers import Provider
 from .types import CatalogDrift, ChatResponse, ModelInfo, StreamChunk
 
 __all__ = ["AsyncFreeAI"]
+
+
+async def _aclose_after_failure(providers: Iterator[Provider], first: Exception) -> None:
+    for provider in _remaining_after_close_failure(providers):
+        try:
+            await provider.aclose()
+        except Exception as extra:
+            _note_provider_close_failure(first, extra)
 
 
 class _Waiter:
@@ -301,8 +311,17 @@ class AsyncFreeAI(_ClientBase):
         return [self._chat_models_only(drift) for drift in drifts if drift is not None]
 
     async def aclose(self) -> None:
-        for provider in self.providers:
-            await provider.aclose()
+        providers = iter(self.providers)
+        while True:
+            try:
+                provider = next(providers)
+            except StopIteration:
+                return
+            try:
+                await provider.aclose()
+            except Exception as first:
+                await _aclose_after_failure(providers, first)
+                raise
 
     async def __aenter__(self) -> Self:
         return self

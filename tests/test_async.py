@@ -28,6 +28,58 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def test_aclose_continues_after_errors_and_reports_the_first(monkeypatch):
+    first, second, last = [Provider(name, "https://p.example", keyless=True) for name in ("a", "b", "c")]
+    failure = OSError("first failure")
+
+    async def fail_first():
+        raise failure
+
+    async def fail_second():
+        raise ValueError("private transport details")
+
+    async def main():
+        monkeypatch.setattr(first, "aclose", fail_first)
+        monkeypatch.setattr(second, "aclose", fail_second)
+        async with last._async_client() as http:
+            with pytest.raises(OSError) as caught:
+                await AsyncFreeAI([first, second, last]).aclose()
+            assert http.is_closed and caught.value is failure
+            assert failure.__notes__ == ["Closing another provider also failed: ValueError"]
+
+    run(main())
+
+
+def test_aclose_remains_cancellable_after_an_ordinary_failure(monkeypatch):
+    providers = [Provider(name, "https://p.example", keyless=True) for name in ("a", "b", "c")]
+    visits = []
+
+    async def main():
+        entered = asyncio.Event()
+        unwound = asyncio.Event()
+
+        async def close(provider):
+            visits.append(provider.name)
+            if provider is providers[0]:
+                raise OSError("first failure")
+            if provider is providers[1]:
+                entered.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    unwound.set()
+
+        monkeypatch.setattr(Provider, "aclose", close)
+        task = asyncio.create_task(AsyncFreeAI(providers).aclose())
+        await asyncio.wait_for(entered.wait(), 3)
+        task.cancel("stop closing")
+        with pytest.raises(asyncio.CancelledError, match="stop closing"):
+            await asyncio.wait_for(task, 3)
+        assert unwound.is_set() and visits == ["a", "b"]
+
+    run(main())
+
+
 def test_async_chat_fails_over_and_syncs_quota(server, clock):
     server.on(ALPHA, error(429, "rate-limited upstream", headers={"Retry-After": "7"}, provider_name="X"))
 
