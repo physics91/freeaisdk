@@ -205,22 +205,34 @@ def test_proxy_chat_models_and_stream(proxy, server):
 
 
 @pytest.mark.parametrize(
-    ("error", "close_fails"),
-    [(BrokenPipeError, False), (ConnectionResetError, True), (TimeoutError, False), (KeyboardInterrupt, True)],
+    ("phase", "error", "close_fails"),
+    [
+        ("headers", BrokenPipeError, False),
+        ("headers", ConnectionResetError, True),
+        ("headers", TimeoutError, False),
+        ("headers", KeyboardInterrupt, True),
+        ("second", KeyboardInterrupt, False),
+        ("first", SystemExit, True),
+    ],
 )
-def test_proxy_releases_stream_when_headers_cannot_be_sent(server, monkeypatch, error, close_fails):
-    server.on("m1", sse(delta("first")), ok("next"))
+def test_proxy_releases_stream_when_write_is_interrupted(server, monkeypatch, phase, error, close_fails):
+    server.on("m1", sse(delta("first"), delta("second")), ok("next"))
     provider = Provider(
         "p", "https://p.example", keyless=True, models=["m1"], max_concurrency=1, http_client=server.client()
     )
     with FreeAI(provider, max_wait=0) as ai, ProxyServer(ai, ("127.0.0.1", 0)) as proxy:
         handler = object.__new__(server_module._Handler)
         handler.server = proxy
-        failure = error("header write failed")
+        failure = error(f"{phase} write interrupted")
 
-        def fail_headers(status, headers):
+        def start(status, headers):
             assert headers["X-FreeAI-Model"] == "x"  # the first chunk has arrived
-            raise failure
+            if phase == "headers":
+                raise failure
+
+        def event(payload):
+            if payload["choices"][0]["delta"]["content"] == phase:
+                raise failure
 
         if close_fails:
             stream = ai.stream
@@ -232,7 +244,8 @@ def test_proxy_releases_stream_when_headers_cannot_be_sent(server, monkeypatch, 
                     raise ValueError("cleanup failed")
 
             monkeypatch.setattr(ai, "stream", faulty_close)
-        monkeypatch.setattr(handler, "_start", fail_headers)
+        monkeypatch.setattr(handler, "_start", start)
+        monkeypatch.setattr(handler, "_event", event)
         with pytest.raises(error) as caught:
             handler._stream([{"role": "user", "content": "hi"}], None, {})
         assert caught.value is failure  # retain the traceback while reusing the only slot

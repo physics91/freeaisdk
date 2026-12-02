@@ -164,11 +164,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._start(200, headers)
         except BaseException as exc:
             # The first upstream chunk already holds a slot even if no headers reached the client.
-            try:
-                if hasattr(chunks, "close"):
-                    chunks.close()
-            except Exception as cleanup_error:
-                _note_cleanup_error(exc, "Closing the upstream stream", cleanup_error)
+            _close_interrupted_stream(chunks, exc)
             raise
         self.close_connection = True
         try:
@@ -210,6 +206,9 @@ class _Handler(BaseHTTPRequestHandler):
                 {"message": self.server.redact(f"{type(exc).__name__}: {exc}"), "type": "server_error"},
             )
             return
+        except BaseException as exc:
+            _close_interrupted_stream(chunks, exc)
+            raise
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
 
@@ -311,6 +310,14 @@ class _Handler(BaseHTTPRequestHandler):
     def _event(self, payload: dict[str, Any]) -> None:
         self.wfile.write(b"".join((b"data: ", _dump_json(payload).encode(), b"\n\n")))
         self.wfile.flush()
+
+
+def _close_interrupted_stream(chunks: Iterator[StreamChunk], exc: BaseException) -> None:
+    try:
+        if hasattr(chunks, "close"):
+            chunks.close()
+    except Exception as cleanup_error:
+        _note_cleanup_error(exc, "Closing the upstream stream", cleanup_error)
 
 
 def _first(chunks: Iterator[StreamChunk]) -> StreamChunk | None:
