@@ -128,7 +128,7 @@ class Admission:
         """The candidate to send now, or None and when the first one will be ready."""
         earliest = math.inf
         learned_by_sid: dict[str, list[Any]] = {}
-        cooldown_by_sid: dict[str, tuple[float, str | None, dict[str, Any] | None]] = {}
+        cooldown_by_sid: dict[str, tuple[float, str, bool, dict[str, Any] | None]] = {}
         best: _Ready | None = None
         best_score = (0, 0.0)
         best_tier = -1
@@ -140,7 +140,7 @@ class Admission:
             model_key = _model_key(sid, model.id)
             if sid not in cooldown_by_sid:
                 cooldown_by_sid[sid] = _cooldown_bundle(tx, sid, scan_models=len(candidates) > 1)
-            provider_ready, provider_probe, model_entries = cooldown_by_sid[sid]
+            provider_ready, provider_key, provider_needs_probe, model_entries = cooldown_by_sid[sid]
             model_entry = model_entries.get(model.id) if model_entries is not None else _cooldown_entry(tx, model_key)
             model_ready = _cooldown_until(model_entry)
             model_failures = _cooldown_failure_count(model_entry)
@@ -163,9 +163,13 @@ class Admission:
                     if probed:
                         ready = now  # only estimates are in the way, and they are due for a probe
                 probes = [model_key] if model_failures > 0 else []
-                if provider_probe is not None:
-                    probes.append(provider_probe)
-                if ready <= now and (self._slots_full(provider) or not self._probing.isdisjoint(probes)):
+                if provider_needs_probe:
+                    probes.append(provider_key)
+                # A peer's success can clear the expired row while its scope still has a probe in flight.
+                if ready <= now and (
+                    self._slots_full(provider)
+                    or (self._probing and (model_key in self._probing or provider_key in self._probing))
+                ):
                     ready = now + _SLOT_POLL
                 if ready <= now:
                     if tiers is not None:

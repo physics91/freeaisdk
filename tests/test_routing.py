@@ -162,6 +162,29 @@ def test_closing_older_stream_preserves_same_model_probe(clock, server, limits):
     assert [body["messages"][0]["content"] for body in server.calls] == ["first", "failure", "probe", "after probe"]
 
 
+@pytest.mark.parametrize("scope", ["model", "provider"])
+def test_older_stream_success_cannot_bypass_an_active_probe(clock, server, scope):
+    from freeai._routing_types import _model_key, _provider_key
+
+    provider = plain(server, models=["m1"])
+    key = _model_key(provider.state_id, "m1") if scope == "model" else _provider_key(provider.state_id)
+    server.on("m1", sse(delta("first")), sse(delta("probe")), ok())
+    with make(clock, provider) as ai, closing(ai.stream("first")) as first:
+        assert next(first).text == "first"
+        with ai._router.store.transaction() as tx:
+            tx[key] = {"until": clock.now - 1, "failures": 1}
+        with closing(ai.stream("probe")) as probe:
+            assert next(probe).text == "probe"
+            assert list(first) == []  # success clears the expired row, but the probe is still open
+            with ai._router.store.transaction() as tx:
+                assert key not in tx
+            with pytest.raises(ExhaustedError) as blocked:
+                ai.chat("overlap")
+            assert not blocked.value.attempts and blocked.value.next_available_in == 0.25
+        assert ai.chat("after probe").text == "hello"
+    assert [body["messages"][0]["content"] for body in server.calls] == ["first", "probe", "after probe"]
+
+
 def test_half_open_release_keeps_peer_provider_probe(clock):
     from freeai._routing_types import _model_key, _provider_key
 

@@ -49,8 +49,8 @@ class Wait:
     group: frozenset[str] = field(default=frozenset(), compare=False)
 
 
-def _cooldown_bundle(tx: State, sid: str, *, scan_models: bool) -> tuple[float, str | None, dict[str, Any] | None]:
-    """Provider ready time, half-open probe key, and optional authoritative model-id map.
+def _cooldown_bundle(tx: State, sid: str, *, scan_models: bool) -> tuple[float, str, bool, dict[str, Any] | None]:
+    """Provider ready time, cooldown key, probe requirement, and optional authoritative model-id map.
 
     When scanning multiple candidates with ``items_with_prefix``, the model map is complete for
     this transaction (missing id means ready). Otherwise callers use point lookups.
@@ -58,13 +58,13 @@ def _cooldown_bundle(tx: State, sid: str, *, scan_models: bool) -> tuple[float, 
     key = _provider_key(sid)
     entry = _cooldown_entry(tx, key)
     ready = _cooldown_until(entry)
-    probe = key if _cooldown_failure_count(entry) > 0 else None
+    needs_probe = _cooldown_failure_count(entry) > 0
     items_with_prefix = getattr(tx, "items_with_prefix", None)
     if not scan_models or not callable(items_with_prefix):
-        return ready, probe, None
+        return ready, key, needs_probe, None
     prefix = f"cd:m:{sid}|"
     models = {key.removeprefix(prefix): entry for key, entry in items_with_prefix(prefix) if isinstance(entry, dict)}
-    return ready, probe, models
+    return ready, key, needs_probe, models
 
 
 def _model_key(sid: str, model_id: str) -> str:
