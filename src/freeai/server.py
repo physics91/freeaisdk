@@ -33,6 +33,7 @@ from .types import StreamChunk
 __all__ = ["MAX_BODY_BYTES", "ProxyServer", "serve"]
 
 MAX_BODY_BYTES = 16 * 1024 * 1024
+_dump_json = json.JSONEncoder(default=str, separators=(",", ":")).encode
 
 
 class ProxyServer(ThreadingHTTPServer):
@@ -284,7 +285,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(status, {"error": error}, headers)
 
     def _json(self, status: int, body: Any, headers: Mapping[str, str] | None = None) -> None:
-        data = json.dumps(body, default=str, separators=(",", ":")).encode()
+        data = _dump_json(body).encode()
         self._start(status, {"Content-Type": "application/json", "Content-Length": str(len(data)), **(headers or {})})
         self.wfile.write(data)
 
@@ -299,9 +300,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._started = True
 
     def _event(self, payload: dict[str, Any]) -> None:
-        self.wfile.write(
-            b"".join((b"data: ", json.dumps(payload, default=str, separators=(",", ":")).encode(), b"\n\n"))
-        )
+        self.wfile.write(b"".join((b"data: ", _dump_json(payload).encode(), b"\n\n")))
         self.wfile.flush()
 
 
