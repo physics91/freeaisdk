@@ -35,12 +35,18 @@ def _gemini_ignores_sampling(model_id: str) -> bool:
     return (int(match.group(1)), int(match.group(2) or 0)) >= (3, 6)
 
 
+def _quota_id_text(value: Any) -> str:
+    return "" if value is None else str(value)  # ProtoJSON null leaves the string field unset.
+
+
 def _gemini_quota_ids(error: dict[str, Any]) -> list[str]:
     ids: list[str] = []
     for detail in _rpc_items(error.get("details") or ()):
         if isinstance(detail, dict) and str(detail.get("@type", "")).endswith("QuotaFailure"):
             ids.extend(
-                str(v.get("quotaId", "")) for v in _rpc_items(detail.get("violations") or ()) if isinstance(v, dict)
+                _quota_id_text(v.get("quotaId", ""))
+                for v in _rpc_items(detail.get("violations") or ())
+                if isinstance(v, dict)
             )
     return ids
 
