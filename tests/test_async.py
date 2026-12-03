@@ -291,6 +291,45 @@ def test_cancelling_a_catalog_refresh_allows_the_waiter_to_fetch_fresh_models():
     run(asyncio.wait_for(main(), timeout=5))
 
 
+def test_catalog_close_and_reuse_shares_the_refresh_with_a_waiting_reader():
+    async def main():
+        fetching, joined = asyncio.Event(), asyncio.Event()
+        reads = []
+
+        async def catalog(request):
+            reads.append((request.method, request.url.path))
+            if len(reads) == 1:
+                fetching.set()
+                await joined.wait()
+                model = "old"
+            else:
+                await asyncio.sleep(0)  # let another reader join an outstanding refresh
+                model = "fresh"
+            return httpx.Response(200, json={"data": [{"id": model}]})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(catalog)) as http:
+            provider = Provider("p", "https://p.example", keyless=True, async_http_client=http)
+            old, fresh = [ModelInfo("p", "old")], [ModelInfo("p", "fresh")]
+
+            async def refresh_after_close():
+                assert await provider.alist_models() == old
+                provider.invalidate()
+                await provider.aclose()
+                return await provider.alist_models()
+
+            async def join():
+                await fetching.wait()
+                joined.set()
+                return await provider.alist_models()
+
+            refreshed, waiting = await asyncio.gather(refresh_after_close(), join())
+            assert refreshed == fresh and waiting in (old, fresh)
+            assert reads == [("GET", "/models")] * 2
+            assert not http.is_closed
+
+    run(asyncio.wait_for(main(), timeout=5))
+
+
 @pytest.mark.parametrize("late", [False, True], ids=["initial", "after-catalog"])
 def test_cancelled_quota_read_retries_before_next_chat(late):
     async def main():
