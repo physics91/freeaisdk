@@ -71,14 +71,21 @@ freeai serve
 # base URL: http://127.0.0.1:8787/v1
 ```
 
-Or in-process:
+For an in-process call, `OpenAI()` uses `FreeAI.from_env()`. Its non-streaming completions are plain dictionaries:
 
 ```python
 from freeai.compat import OpenAI
-client = OpenAI()  # wraps FreeAI.from_env()
+
+with OpenAI() as client:
+    reply = client.chat.completions.create(
+        model="auto", messages=[{"role": "user", "content": "Say hello."}]
+    )
+    print(reply["choices"][0]["message"]["content"])
 ```
 
-When using the proxy from another OpenAI SDK, set `max_retries=0`.
+`reply["x_freeai"]["attempts"]` counts all attempts, including the first.
+
+When using the HTTP proxy from another OpenAI SDK, set `max_retries=0`.
 
 ## Environment variables (free presets)
 
