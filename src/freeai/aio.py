@@ -17,6 +17,7 @@ from .client import (
     _discard_waiter,
     _finish_stream_attempt,
     _note_provider_close_failure,
+    _quota_reads,
     _read_version,
     _release_unstarted_text,
     _remaining_after_close_failure,
@@ -370,7 +371,8 @@ class AsyncFreeAI(_ClientBase):
             return
         try:
             if len(warmups) <= 1 or not any(provider.quota_may_fetch() for provider in warmups):
-                snapshots = [await provider.arefresh_quota() for provider in warmups]
+                with _quota_reads(self._router, warmups):
+                    snapshots = [await provider.arefresh_quota() for provider in warmups]
             else:
                 snapshots = await asyncio.gather(*(provider.arefresh_quota() for provider in warmups))
         except asyncio.CancelledError:

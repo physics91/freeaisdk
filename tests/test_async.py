@@ -322,6 +322,39 @@ def test_cancelled_quota_read_retries_before_next_chat(late):
     run(asyncio.wait_for(main(), timeout=5))
 
 
+def test_failed_serial_warmup_retries_the_unpublished_batch(server):
+    reads = []
+    failure = OSError("quota reader failed")
+
+    class Reader(Provider):
+        def quota_may_fetch(self):
+            return self.name == "early"
+
+        async def arefresh_quota(self):
+            reads.append(self.name)
+            if self.name == "b" and reads.count("b") == 1:
+                raise failure
+            return [RateSnapshot("day", "requests", 5, 0, "provider")]
+
+    async def main():
+        async with server.aclient() as http:
+            providers = [
+                Reader(n, "https://p.example", keyless=True, models=[n], async_http_client=http)
+                for n in ("early", "a", "b", "c")
+            ]
+            async with AsyncFreeAI(providers, max_wait=0) as ai:
+                with pytest.raises(OSError) as info:
+                    await ai.chat("first")
+                assert info.value is failure
+                for _ in range(2):
+                    with pytest.raises(ExhaustedError, match="rate limited"):
+                        await ai.chat("next")
+
+    run(main())
+    assert reads == ["early", "a", "b", "a", "b", "c"]
+    assert not server.calls
+
+
 def test_async_warmups_refresh_quota_in_parallel():
     reads = asyncio.Barrier(2)
     refreshed = []
