@@ -60,11 +60,16 @@ class SSEDecoder:
         data, event = self._data, self._event
         self._data, self._event = [], ""
         items: list[Any] = []
-        for item in _decode_event(data, event):
+        for item in _decode_event(data):
             if item is _DONE:
                 self.done = True
                 break
             items.append(item)
+        # Without blank separators, the event tag cannot identify one of several recovered values.
+        if event == "error" and len(items) == 1:
+            item = items[0]
+            if isinstance(item, str) or (isinstance(item, dict) and "error" not in item):
+                items[0] = {"error": item}
         return items
 
 
@@ -192,7 +197,7 @@ def _event_has_output(event: dict[str, Any]) -> bool:
     return isinstance(tools, list) and any(isinstance(item, dict) for item in tools)
 
 
-def _decode_event(data: list[str], event: str) -> Iterator[Any]:
+def _decode_event(data: list[str]) -> Iterator[Any]:
     if not data:
         return
     payload = "\n".join(data)
@@ -215,6 +220,4 @@ def _decode_event(data: list[str], event: str) -> Iterator[Any]:
             except json.JSONDecodeError:
                 logger.debug("skipping undecodable SSE data: %.200s", line)
         return
-    if event == "error" and (isinstance(parsed, str) or (isinstance(parsed, dict) and "error" not in parsed)):
-        parsed = {"error": parsed}
     yield parsed

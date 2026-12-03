@@ -121,12 +121,17 @@ def test_stream_reasoning_only_length_raises_output_limit(make_ai, server):
         assert sys.getrefcount(whitespace) == before  # the stored error held no reference to the delivered text
 
 
-def test_error_event_before_output_fails_over(make_ai, server):
+@pytest.mark.parametrize("missing_separator", [False, True])
+def test_error_event_before_output_fails_over(make_ai, server, missing_separator):
     failing = {
         "error": {"code": 429, "message": "upstream busy", "metadata": {"provider_name": "X"}},
         "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}],
     }
-    server.on(ALPHA, sse(delta(role=True), failing))
+    if missing_separator:
+        wire = f"data: {json.dumps(delta(role=True))}\nevent: error\ndata: {json.dumps(failing)}\n\n"
+        server.on(ALPHA, httpx.Response(200, text=wire, headers={"content-type": "text/event-stream"}))
+    else:
+        server.on(ALPHA, sse(delta(role=True), failing))
     server.on(BETA, sse(delta("ok"), delta(finish="stop")))
     seen = []
     chunks = list(make_ai(on_attempt=seen.append).stream("hi"))
@@ -143,9 +148,10 @@ def test_http_error_at_stream_start_fails_over(make_ai, server):
 
 
 @pytest.mark.parametrize("partial_output", [False, True])
-def test_tagged_string_error_preserves_message(make_ai, server, partial_output):
+@pytest.mark.parametrize("ending", ["\n\n", "\ndata: [DONE]\n\n"], ids=["blank-line", "adjacent-done"])
+def test_tagged_string_error_preserves_message(make_ai, server, partial_output, ending):
     preamble = f"data: {json.dumps(delta('part'))}\n\n" if partial_output else ""
-    wire = preamble + 'event: error\ndata: "backend offline"\n\n'
+    wire = preamble + 'event: error\ndata: "backend offline"' + ending
     server.on(ALPHA, httpx.Response(200, text=wire, headers={"content-type": "text/event-stream"}))
     server.on(BETA, sse(delta("backup")))
     seen = []
