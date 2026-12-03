@@ -367,6 +367,36 @@ def test_failed_serial_warmup_retries_the_unpublished_batch(server):
     assert not server.calls
 
 
+def test_failed_late_quota_hint_retries_before_next_chat(server):
+    class Late(OpenRouter):
+        hints = 0
+
+        def quota_may_fetch(self):
+            self.hints += 1
+            if self.name == "b" and self.hints == 2:
+                raise OSError("quota hint failed")
+            return False
+
+    async def main():
+        async with server.aclient() as http:
+            providers = [
+                Late("k", name=n, models=[n], base_url=f"https://test.example/{n}", async_http_client=http)
+                for n in ("a", "b")
+            ]
+            async with AsyncFreeAI(providers, max_wait=0) as ai:
+                with pytest.raises(OSError, match="quota hint failed"):
+                    await ai.chat("first")
+                assert not server.paths
+                for name in ("a", "b"):
+                    with pytest.raises(ExhaustedError, match="rate limited"):
+                        await ai.chat("next", model=name)
+
+    server.daily.update(used=5, limit=5, remaining=0)
+    run(main())
+    assert server.paths == ["/a/key", "/b/key"]
+    assert not server.calls
+
+
 def test_async_warmups_refresh_quota_in_parallel():
     reads = asyncio.Barrier(2)
     refreshed = []

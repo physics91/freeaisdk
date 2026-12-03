@@ -371,10 +371,11 @@ class AsyncFreeAI(_ClientBase):
         if not warmups:
             return
         try:
-            if len(warmups) <= 1 or not any(provider.quota_may_fetch() for provider in warmups):
-                with _quota_reads(self._router, warmups):
+            with _quota_reads(self._router, warmups):
+                parallel = len(warmups) > 1 and any(provider.quota_may_fetch() for provider in warmups)
+                if not parallel:
                     snapshots = [await provider.arefresh_quota() for provider in warmups]
-            else:
+            if parallel:  # A failed gather can leave sibling reads running.
                 snapshots = await asyncio.gather(*(provider.arefresh_quota() for provider in warmups))
         except asyncio.CancelledError:
             self._router.release_warmups(warmups)
