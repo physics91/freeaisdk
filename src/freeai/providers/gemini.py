@@ -114,6 +114,6 @@ class Gemini(Provider):
         quota_ids = " ".join(_gemini_quota_ids(error)).lower()
         if "perday" in quota_ids:
             return FailureKind.QUOTA_EXHAUSTED, Scope.MODEL
-        if quota_ids:
+        if quota_ids and not quota_ids.isspace():
             return FailureKind.RATE_LIMIT, Scope.MODEL
         return super()._rate_limit_verdict(headers, error, text)

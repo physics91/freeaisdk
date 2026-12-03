@@ -280,6 +280,13 @@ def test_gemini_quota_details_and_project_errors():
     assert kind_scope(gemini, 403, verify) == (FailureKind.AUTH, Scope.PROVIDER)
 
 
+@pytest.mark.parametrize("violations", [[{"description": "limit exceeded"}, {}], [{"quotaId": " \t"}]])
+def test_gemini_blank_quota_ids_leave_daily_message_in_effect(violations):
+    details = [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": violations}]
+    body = {"error": {"message": "Daily limit exceeded", "details": details}}
+    assert kind_scope(Gemini(api_key="k"), 429, body) == (FailureKind.QUOTA_EXHAUSTED, Scope.MODEL)
+
+
 @pytest.mark.parametrize(
     ("now", "hours"),
     [
