@@ -43,6 +43,21 @@ with FreeAI.from_env(
 
 Async: `async with AsyncFreeAI.from_env() as ai: ...`
 
+#### Sharing cooldowns and quota counters
+
+Processes on the same host can share cooldowns and usage counters for the same provider name and API key. Point them at the same SQLite file on a local disk.
+
+```python
+from contextlib import closing
+
+from freeai import FreeAI, SQLiteStore
+
+with closing(SQLiteStore("freeai-state.db")) as store, FreeAI.from_env(store=store) as ai:
+    print(ai.chat("hi").text)
+```
+
+The client exits first. It does not close a store you supplied. If several clients use the same `store` object, close it after the last client and its requests have finished.
+
 #### Reading a text stream
 
 Before the first output, a retryable provider failure can switch models. After output (including reasoning or a tool call), a provider failure raises `StreamInterrupted`. Keep that distinction when saving a reply:
