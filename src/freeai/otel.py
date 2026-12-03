@@ -39,7 +39,11 @@ def attempt_attributes(attempt: Attempt) -> dict[str, AttributeValue]:
             ("prompt_tokens", "gen_ai.usage.input_tokens"),
             ("completion_tokens", "gen_ai.usage.output_tokens"),
         ):
-            number = _usage_number(usage.get(source))
+            raw = usage.get(source)
+            if type(raw) is int and -(1 << 63) <= raw < 1 << 63:
+                attributes[target] = raw  # OTLP int64 counts need not round-trip through a float.
+                continue
+            number = _usage_number(raw)
             if number is not None:
                 attributes[target] = int(number)
     if not attempt.ok:

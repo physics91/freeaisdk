@@ -609,6 +609,13 @@ def test_attempt_attributes_follow_genai_conventions():
     assert failed["error.type"] == "rate_limit" and failed["http.response.status_code"] == 429
 
 
+def test_attempt_attributes_preserve_int64_token_counts():
+    usage = {"prompt_tokens": 2**53 + 1, "completion_tokens": 2**63 - 1}
+    attrs = attempt_attributes(Attempt("p", "m", True, 0.1, usage=usage))
+    assert attrs["gen_ai.usage.input_tokens"] == usage["prompt_tokens"]
+    assert attrs["gen_ai.usage.output_tokens"] == usage["completion_tokens"]
+
+
 def test_otel_spans_per_attempt(make_ai, server):
     pytest.importorskip("opentelemetry.sdk")
     from opentelemetry.sdk.trace import TracerProvider
