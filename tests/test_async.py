@@ -188,6 +188,36 @@ def test_async_catalog_results_follow_their_providers_after_reorder():
     assert [m.provider for m in run(ai.models())] == ["b", "a"]
 
 
+def test_cancelled_models_call_stays_cancelled_when_provider_returns_cached_models():
+    async def main():
+        started, release = asyncio.Event(), asyncio.Event()
+        caught = False
+
+        class CachedProvider(Provider):
+            async def amodels_snapshot(self, *, refresh=False):
+                nonlocal caught
+                started.set()
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    caught = True
+                return (ModelInfo(self.name, "cached"),)
+
+        provider = CachedProvider("p", "https://p.example", keyless=True)
+        async with AsyncFreeAI(provider) as ai, asyncio.TaskGroup() as tasks:
+            listing = tasks.create_task(ai.models())
+            try:
+                await started.wait()
+                listing.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await listing
+                assert caught and listing.cancelled()
+            finally:
+                release.set()
+
+    run(asyncio.wait_for(main(), timeout=5))
+
+
 def test_async_catalog_single_flight_shares_cold_discover():
     callers = 8
     all_entered = asyncio.Event()
