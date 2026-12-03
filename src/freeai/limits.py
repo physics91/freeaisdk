@@ -425,9 +425,13 @@ def _reported(state: dict[str, Any] | None) -> float | None:
     """
     if not state or not state.get("srv"):
         return None
-    value = state.get("amount")
+    return _stored_capacity(state.get("amount"))
+
+
+def _stored_capacity(value: Any) -> float | None:
+    """Read a server-reported size from a counter or the learned limit registry."""
     try:
-        return _quota_number(value)
+        return _finite_float(value)
     except OverflowError:
         if type(value) is int:
             return None  # A stored JSON integer may exceed the finite float range.

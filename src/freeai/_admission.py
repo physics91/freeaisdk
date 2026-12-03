@@ -26,7 +26,7 @@ from .limits import (
     Cost,
     Limit,
     State,
-    _finite_float,
+    _stored_capacity,
     horizon_seconds,
     pending_add,
     pending_drop,
@@ -283,7 +283,7 @@ class Admission:
                 continue
             if entry.get("model") not in (None, model_id):
                 continue
-            amount = _finite_float(entry.get("amount"))
+            amount = _stored_capacity(entry.get("amount"))
             per, unit, scope = entry.get("per"), entry.get("unit"), entry.get("scope")
             if (
                 amount is None

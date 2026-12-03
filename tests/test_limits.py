@@ -493,7 +493,8 @@ def test_malformed_learned_limits_do_not_hide_valid_windows(clock):
     key = _learned_key(provider.state_id)
     valid = {"per": "day", "unit": "requests", "scope": "model", "model": "m1", "amount": 8}
     with ai._router.store.transaction() as tx:
-        tx[key] = [valid | {field: value} for field in ("per", "unit", "scope") for value in ([], {})] + [valid]
+        malformed = [valid | {field: value} for field in ("per", "unit", "scope") for value in ([], {})]
+        tx[key] = [*malformed, valid | {"amount": 10**400}, valid]
         limits = ai._router._limits(tx, provider, "m1")
         assert [(limit.per, limit.amount) for limit in limits] == [("day", 8)]
     ai._router.observe("p", "m1", [RateSnapshot("day", "requests", 12, 11)])
