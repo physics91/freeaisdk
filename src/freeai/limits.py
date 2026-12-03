@@ -425,7 +425,13 @@ def _reported(state: dict[str, Any] | None) -> float | None:
     """
     if not state or not state.get("srv"):
         return None
-    return _quota_number(state.get("amount"))
+    value = state.get("amount")
+    try:
+        return _quota_number(value)
+    except OverflowError:
+        if type(value) is int:
+            return None  # A stored JSON integer may exceed the finite float range.
+        raise
 
 
 def _capacity(limit: Limit, state: dict[str, Any] | None) -> float:

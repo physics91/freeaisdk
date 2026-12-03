@@ -1165,6 +1165,21 @@ def test_corrupt_pending_rows_are_skipped():
     assert tx[pending_key] == {"ok": [3.0, now + 300], "unknown_sent_at": [2.0, now + 300]}
 
 
+def test_oversized_reported_capacity_preserves_usage_and_enforces_the_declared_limit():
+    now = 1_700_000_000.0
+    limit = rpd(2)
+    cost = Cost(1, 0)
+    tx: dict = {}
+    quota_observe(tx, "p", "m", RateSnapshot("day", "requests", 2, 1), now, "UTC")
+    row = tx[limit.key("p", "m")]
+    row["amount"] = 10**400
+
+    assert quota_ready_at(tx, [limit], "p", "m", cost, now, "UTC") == now
+    quota_charge(tx, [limit], "p", "m", cost, now, "UTC")
+    assert tx[limit.key("p", "m")] == {"period": row["period"], "used": 2, "seen": 1}
+    assert quota_ready_at(tx, [limit], "p", "m", cost, now, "UTC") > now
+
+
 def test_corrupt_quota_and_observe_rows_are_ignored():
     import threading
 
