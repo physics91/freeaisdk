@@ -119,6 +119,24 @@ def kind_scope(provider, status, body, headers=None):
     return failure.kind, failure.scope
 
 
+@pytest.mark.parametrize(
+    ("media", "body", "delay"),
+    [
+        (["Text/Plain; charset=utf-8"], "Please retry after 2 seconds.", 2.0),
+        (["text/html"], "Please retry after 2 seconds.", None),
+        (["text/plain; charset=utf-8", "text/html"], "Please retry after 2 seconds.", None),
+        (["text/plain"], "<html>Please retry after 2 seconds.</html>", None),
+        ([], "Please retry after 2 seconds.", None),
+    ],
+)
+def test_plain_rate_limit_retry_hint(media, body, delay):
+    headers = httpx.Headers([("Content-Type", value) for value in media])
+    p = Provider("p", "https://p.example")
+    failure = p.classify(429, headers, body)
+    assert (failure.kind, failure.scope, failure.retry_after) == (FailureKind.RATE_LIMIT, Scope.MODEL, delay)
+    assert failure.message == f"p: {body}"
+
+
 def test_openrouter_classification():
     router = OpenRouter(api_key="k")
     account_min = {

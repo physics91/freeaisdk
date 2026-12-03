@@ -40,6 +40,7 @@ from ._classify import (
     _DAILY_RE,
     _HINTED_KINDS,
     _KIND_BY_STATUS,
+    _MESSAGE_LIMIT,
     _MONTHLY_RE,
     _NOT_ENTITLED_RE,
     _code_key,
@@ -201,7 +202,13 @@ class Provider(CatalogMixin, TransportMixin, RequestMixin, QuotaMixin):
             del text  # only the quota-reset fallback needs the original text while retry_hint parses the body
         hint = None
         if kind in _HINTED_KINDS or code == 503:
-            hint = retry_hint(headers, error, reset_headers=self.reset_headers)
+            hint_error = error
+            if status == 429 and type(body) is str and not error and len(body) <= _MESSAGE_LIMIT and "<" not in body:
+                media = headers.get("content-type", "")
+                # A comma can separate conflicting Content-Type fields.
+                if "," not in media and media.partition(";")[0].strip().lower() == "text/plain":
+                    hint_error = {"message": body}
+            hint = retry_hint(headers, hint_error, reset_headers=self.reset_headers)
         if kind is FailureKind.QUOTA_EXHAUSTED and hint is None:
             hint = self._quota_reset_hint(error, text)
         return ProviderFailure(
