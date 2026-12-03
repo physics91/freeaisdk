@@ -43,6 +43,27 @@ with FreeAI.from_env(
 
 Async: `async with AsyncFreeAI.from_env() as ai: ...`
 
+#### Reading a text stream
+
+Before the first output, a retryable provider failure can switch models. After output (including reasoning or a tool call), a provider failure raises `StreamInterrupted`. Keep that distinction when saving a reply:
+
+```python
+from contextlib import closing
+
+from freeai import FreeAI, StreamInterrupted
+
+
+def read_text_stream(ai: FreeAI, prompt: str) -> tuple[str, bool]:
+    """Return (text, interrupted). Other SDK errors propagate."""
+    try:
+        with closing(ai.stream(prompt)) as chunks:
+            return "".join(chunk.text for chunk in chunks), False
+    except StreamInterrupted as exc:
+        return exc.partial_text, True
+```
+
+`partial_text` contains the text already delivered by the interrupted attempt. If you display chunks as they arrive, don't append it again. With `AsyncFreeAI`, import `aclosing` from `contextlib` and wrap your `async for` loop in `async with aclosing(ai.stream(prompt)) as chunks:` so an early exit closes the stream.
+
 ### 3) OpenAI-compatible path
 
 ```bash
