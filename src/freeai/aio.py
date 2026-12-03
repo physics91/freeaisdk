@@ -340,8 +340,9 @@ class AsyncFreeAI(_ClientBase):
             except FreeAIError as exc:
                 return exc
 
-        results = await asyncio.gather(*(fetch(p) for p in self.providers))
-        return self._pools_from(zip(self.providers, results, strict=True))
+        batch = tuple(self.providers)
+        results = await asyncio.gather(*(fetch(p) for p in batch))
+        return self._pools_from(zip(batch, results, strict=True))
 
     async def _plan(
         self, request: Request, max_attempts: int | None, deadline: float | None, max_wait: float | None = None

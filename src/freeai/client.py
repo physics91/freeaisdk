@@ -667,9 +667,10 @@ class FreeAI(_ClientBase):
         # Warm catalogs stay sequential (no thread hop). Cold multi-provider fetches match async gather.
         if len(providers) <= 1 or not any(provider.catalog_may_fetch() for provider in providers):
             return self._pools_from((provider, self._snapshot(provider)) for provider in providers)
-        with _discovery_pool(len(providers)) as pool:
-            results = list(pool.map(self._snapshot, providers))
-        return self._pools_from(zip(providers, results, strict=True))
+        batch = tuple(providers)
+        with _discovery_pool(len(batch)) as pool:
+            results = list(pool.map(self._snapshot, batch))
+        return self._pools_from(zip(batch, results, strict=True))
 
     @staticmethod
     def _snapshot(provider: Provider) -> Sequence[ModelInfo] | FreeAIError:

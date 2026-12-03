@@ -389,8 +389,6 @@ def test_sync_catalog_single_flight_and_lock_not_held_during_discover():
 
 
 def test_sync_pools_fetches_cold_catalogs_in_parallel():
-    reads = threading.Barrier(2, timeout=5)
-
     class Slow(Provider):
         def __init__(self, name: str) -> None:
             super().__init__(name, "https://example.test", api_key="k", keyless=False)
@@ -400,6 +398,7 @@ def test_sync_pools_fetches_cold_catalogs_in_parallel():
             return [ModelInfo(self.name, "m")]
 
     ai = FreeAI([Slow("a"), Slow("b")], max_wait=0.0)
+    reads = threading.Barrier(2, action=ai.providers.reverse, timeout=5)
     pools = ai._pools()
     assert {name: keys(models) for name, models in pools.items()} == {"a": ["a:m"], "b": ["b:m"]}
 

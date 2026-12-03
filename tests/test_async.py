@@ -176,6 +176,18 @@ def test_async_validation_and_exhaustion(server, clock):
     assert models[-1].is_router
 
 
+def test_async_catalog_results_follow_their_providers_after_reorder():
+    class Reordering(Provider):
+        async def _adiscover(self):
+            ai.providers.reverse()
+            return [ModelInfo(self.name, "m")]
+
+    a = Reordering("a", "https://example.test", keyless=True)
+    b = Provider("b", "https://example.test", keyless=True, models=["m"])
+    ai = AsyncFreeAI([a, b], strategy="priority")
+    assert [m.provider for m in run(ai.models())] == ["b", "a"]
+
+
 def test_async_catalog_single_flight_shares_cold_discover():
     callers = 8
     all_entered = asyncio.Event()
