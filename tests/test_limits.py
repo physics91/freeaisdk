@@ -690,8 +690,9 @@ def test_sqlite_setup_failure_closes_owned_connection(tmp_path, monkeypatch, fau
 
 
 @pytest.mark.parametrize("late", [False, True], ids=["initial", "after-catalog"])
-def test_interrupted_quota_read_retries_before_next_chat(server, late):
-    interrupted = KeyboardInterrupt()
+@pytest.mark.parametrize("failure_type", [KeyboardInterrupt, OSError])
+def test_failed_quota_read_retries_before_next_chat(server, late, failure_type):
+    failure = failure_type()
 
     class Target(OpenRouter):
         def quota_may_fetch(self):
@@ -700,7 +701,7 @@ def test_interrupted_quota_read_retries_before_next_chat(server, late):
         def refresh_quota(self):
             snapshots = super().refresh_quota()
             if server.paths.count("/target/key") == 1:
-                raise interrupted
+                raise failure
             return snapshots
 
     with server.client() as http:
@@ -711,9 +712,9 @@ def test_interrupted_quota_read_retries_before_next_chat(server, late):
                 OpenRouter("k", name="early", models=["other"], base_url="https://test.example/early", http_client=http)
             )
         with FreeAI(providers, max_wait=0) as ai:
-            with pytest.raises(KeyboardInterrupt) as caught:
+            with pytest.raises(failure_type) as caught:
                 ai.chat("first", model="m")
-            assert caught.value is interrupted
+            assert caught.value is failure
             server.daily.update(used=50, limit=50, remaining=0)
             for _ in range(2):
                 with pytest.raises(ExhaustedError, match="rate limited"):

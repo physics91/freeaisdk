@@ -256,7 +256,7 @@ class Router:
         return [self._by_name[name] for name in pending]
 
     def release_warmups(self, providers: Sequence[Provider]) -> None:
-        """Let the next plan retry quota reads cancelled before their results were recorded."""
+        """Let the next plan retry quota reads that stopped before their results were recorded."""
         with self._lock:
             self._warmed.difference_update(provider.name for provider in providers)
 

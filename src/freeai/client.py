@@ -57,10 +57,10 @@ def _discovery_pool(jobs: int) -> ThreadPoolExecutor:
 
 @contextmanager
 def _quota_reads(router: Router, providers: Sequence[Provider]) -> Iterator[None]:
-    """An interrupted read can be retried until publication starts."""
+    """A failed batch of reads can be retried until publication starts."""
     try:
         yield
-    except KeyboardInterrupt as exc:
+    except (Exception, KeyboardInterrupt) as exc:
         try:
             router.release_warmups(providers)
         except Exception as cleanup:
