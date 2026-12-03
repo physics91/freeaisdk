@@ -207,6 +207,20 @@ def test_openrouter_classification():
     assert kind_scope(router, 404, policy) == (FailureKind.NOT_ENTITLED, Scope.MODEL)
 
 
+@pytest.mark.parametrize(
+    ("embedded", "scope", "delay"),
+    [
+        ({"X-Notice": "요청 한도", "Retry-After": "2"}, Scope.MODEL, 2),
+        ({"X-RateLimit-Reset": "\N{FULLWIDTH DIGIT TWO}"}, Scope.PROVIDER, 3),
+        ({"retry-after": "\N{ARABIC-INDIC DIGIT TWO}", "Retry-After": "2.5"}, Scope.MODEL, 2.5),
+    ],
+)
+def test_openrouter_keeps_usable_embedded_headers(embedded, scope, delay):
+    body = {"error": {"message": "retry after 3 seconds", "metadata": {"headers": embedded}}}
+    failure = OpenRouter(api_key="k").classify(429, {}, body)
+    assert (failure.scope, failure.retry_after) == (scope, delay)
+
+
 def test_generic_classification():
     generic = Provider("g", "https://g.example/v1", api_key="k")
     assert kind_scope(generic, 429, {"error": {"message": "x"}}) == (FailureKind.RATE_LIMIT, Scope.MODEL)

@@ -90,17 +90,26 @@ def _header_delay(headers: Headers, reset_headers: tuple[str, ...], wall: float)
     return None
 
 
-def _embedded_headers(error: Mapping[str, Any]) -> Headers | None:
+def _embedded_headers(error: Mapping[str, Any], *, names_only: bool = False) -> Headers | None:
     """OpenRouter copies the limit headers into ``error.metadata.headers`` of the JSON body."""
     metadata = error.get("metadata")
     embedded = metadata.get("headers") if isinstance(metadata, dict) else None
     if not isinstance(embedded, dict) or not embedded:
         return None
-    return Headers({str(k): str(v) for k, v in embedded.items() if v is not None})
+    fields = {str(k): str(v) for k, v in embedded.items() if v is not None}
+    try:
+        return Headers(fields)
+    except UnicodeEncodeError:
+        if not all(type(k) is str and type(v) is str for k, v in fields.items()):
+            raise  # a custom string encoder failed
+        if names_only:
+            # A platform limit header still identifies the account scope even if its value is unusable.
+            return Headers({k: "" for k in fields if k.isascii()})
+        return Headers({k: v for k, v in fields.items() if k.isascii() and v.isascii()})
 
 
 def embedded_header_names(error: Mapping[str, Any]) -> set[str]:
-    return {name.lower() for name in (_embedded_headers(error) or ())}
+    return {name.lower() for name in (_embedded_headers(error, names_only=True) or ())}
 
 
 def _rpc_items(value: object) -> Iterable[Any]:
