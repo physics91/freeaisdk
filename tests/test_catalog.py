@@ -456,6 +456,19 @@ def test_sync_warmups_refresh_quota_in_parallel():
     assert sorted(refreshed) == ["a", "b"]
 
 
+def test_quota_hint_allows_health_reads(make_ai, server, monkeypatch):
+    with make_ai(openrouter={"models": ["m"]}) as ai, ThreadPoolExecutor(1) as reader:
+
+        def hint():
+            # A separate thread bounds the failure if the hint holds the router lock.
+            reader.submit(ai.health).result(timeout=2)
+            return True
+
+        monkeypatch.setattr(ai.providers[0], "quota_may_fetch", hint)
+        assert ai.chat("hi").model == "m"
+        assert server.models_called == ["m"]
+
+
 def _listing(*ids: str) -> httpx.Client:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/models")

@@ -250,8 +250,9 @@ class Router:
 
     def claim_warmups(self, names: Iterable[str]) -> list[Provider]:
         """Claim providers whose one-time quota sync has not started."""
+        requested = set(names)  # Enumerating names can call provider.quota_may_fetch().
         with self._lock:
-            pending = sorted(set(names) - self._warmed)
+            pending = sorted(requested - self._warmed)
             self._warmed.update(pending)
         return [self._by_name[name] for name in pending]
 
