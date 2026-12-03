@@ -35,6 +35,8 @@ NOW = 1_700_000_000.0
         ({}, {"message": "retry after 1m250ms"}, 60.25),
         ({}, {"message": "retry after 250ms_elapsed"}, None),
         ({}, {"message": f"retry after {'9' * 400}ms"}, None),
+        ({"x-ratelimit-reset": "9" * 400 + "s"}, {"message": "retry after 2 seconds"}, 2.0),
+        ({}, {"message": f"retry after {'9' * 400} seconds"}, None),
         ({}, {}, None),
         ({"retry-after": "soon"}, {}, None),
     ],
@@ -57,6 +59,16 @@ def test_reset_headers_are_opt_in_per_dialect():
     groq_like = {"x-ratelimit-reset-requests": "2m59.56s"}
     assert retry_hint(groq_like, {}, reset_headers=()) is None
     assert retry_hint(groq_like, {}, reset_headers=("x-ratelimit-reset-requests",)) == pytest.approx(179.56)
+
+
+def test_snapshot_keeps_counters_when_unit_conversion_overflows():
+    headers = {
+        "x-ratelimit-limit-requests-minute": "20",
+        "x-ratelimit-remaining-requests-minute": "3",
+        "x-ratelimit-reset-requests-minute": "1" + "0" * 305 + "h",
+    }
+    (snapshot,) = Provider("p", "https://p.example").rate_snapshots(headers)
+    assert (snapshot.limit, snapshot.remaining, snapshot.reset_in) == (20, 3, None)
 
 
 @pytest.mark.parametrize(

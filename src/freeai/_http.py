@@ -124,7 +124,8 @@ def _body_delay(error: Mapping[str, Any]) -> float | None:
             return seconds if math.isfinite(seconds) else None
         return _parse_duration(match["compact"])
     if match := _RETRY_IN_WORDS.search(text):
-        return float(match.group(1))
+        seconds = float(match.group(1))
+        return seconds if math.isfinite(seconds) else None
     return None
 
 
@@ -181,7 +182,8 @@ def _parse_duration(value: str) -> float | None:
     if not value or not match or match.lastindex is None:
         return None
     hours, minutes, seconds, millis = match.groups()
-    return float(hours or 0) * 3600 + float(minutes or 0) * 60 + float(seconds or 0) + float(millis or 0) / 1000
+    delay = float(hours or 0) * 3600 + float(minutes or 0) * 60 + float(seconds or 0) + float(millis or 0) / 1000
+    return delay if math.isfinite(delay) else None
 
 
 def error_object(body: Any) -> dict[str, Any]:
