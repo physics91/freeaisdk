@@ -362,7 +362,7 @@ def test_proxy_lets_a_client_shorten_the_wait_but_not_extend_it(proxy, make_ai, 
     patient.on("m1", error(429, "busy", headers={"Retry-After": "120"}), ok("resumed"))
     waiting = FreeAI(plain(patient, ["m1"]), max_wait=300.0, clock=clock, sleep=clock.sleep)
     with httpx.Client(base_url=proxy(waiting).url, timeout=5) as http:
-        for budget in (0, 60):
+        for budget in (0, -(10**400), 60):
             reply = http.post("/chat/completions", json={"messages": messages, "max_wait": budget})
             assert reply.status_code == 429 and reply.headers["retry-after"] == "120"
             assert patient.models_called == ["m1"] and clock.sleeps == []

@@ -149,7 +149,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             seconds = float(wait)
         except OverflowError:  # an integer with hundreds of digits
-            seconds = math.inf
+            seconds = 0.0 if type(wait) is int and wait < 0 else math.inf
         if math.isnan(seconds):
             raise ValueError("max_wait must be a number of seconds")
         body["max_wait"] = min(max(0.0, seconds), self.server.ai.max_wait)
