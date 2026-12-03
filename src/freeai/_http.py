@@ -36,9 +36,12 @@ _DURATION = re.compile(
     r"^(?:(?P<h>\d+(?:\.\d+)?)h)?(?:(?P<m>\d+(?:\.\d+)?)m(?!s))?"
     r"(?:(?P<s>\d+(?:\.\d+)?)s)?(?:(?P<ms>\d+(?:\.\d+)?)ms)?$"
 )
-# "Please retry in 40.15s", "Please try again in 2m59.56s", "retry after 30 seconds".
+# Match a whole millisecond unit before the compact duration can consume its "m" as minutes.
+_DURATION_NUMBER = r"\d+(?:\.\d+)?"
 _RETRY_IN = re.compile(
-    r"(?:retry|try again)\s+(?:in|after)\s+(\d+(?:\.\d+)?(?:h|ms|m|s)(?:\d+(?:\.\d+)?(?:h|ms|m|s))*)"
+    r"(?:retry|try again)\s+(?:in|after)\s+(?:"
+    rf"(?P<ms>{_DURATION_NUMBER})\s*(?:milliseconds?|msecs?|ms)\b|"
+    rf"(?P<compact>(?:{_DURATION_NUMBER}(?:ms\b|m(?!s|illi)|h|s))+))"
 )
 _RETRY_IN_WORDS = re.compile(r"(?:retry|try again)\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)\b")
 
@@ -116,7 +119,10 @@ def _body_delay(error: Mapping[str, Any]) -> float | None:
                 return delay
     text = error_text(error)
     if match := _RETRY_IN.search(text):
-        return _parse_duration(match.group(1))
+        if (ms := match["ms"]) is not None:
+            seconds = float(ms) / 1000
+            return seconds if math.isfinite(seconds) else None
+        return _parse_duration(match["compact"])
     if match := _RETRY_IN_WORDS.search(text):
         return float(match.group(1))
     return None
